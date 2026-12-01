@@ -195,6 +195,8 @@ type MarketAccount struct {
 	TotalCollateral       uint64  `json:"totalCollateral"`
 	AccruedFees           uint64  `json:"accruedFees"`
 	LpResidualClaimed     bool    `json:"lpResidualClaimed"`
+	ScaleMode             string  `json:"scaleMode"`
+	Category              string  `json:"category"`
 }
 
 type PositionAccount struct {
@@ -214,7 +216,7 @@ type PositionAccount struct {
 }
 
 func DecodeMarketAccount(pubkey string, data []byte) (*MarketAccount, error) {
-	if len(data) < 406 {
+	if len(data) < 408 {
 		return nil, fmt.Errorf("market account too short: %d", len(data))
 	}
 	disc := AccountDiscriminator("Market")
@@ -258,7 +260,23 @@ func DecodeMarketAccount(pubkey string, data []byte) (*MarketAccount, error) {
 	m.WithdrawnReleased = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
 	m.TotalCollateral = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
 	m.AccruedFees = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
-	m.LpResidualClaimed = data[o] != 0
+	m.LpResidualClaimed = data[o] != 0; o++
+	if data[o] == 0 {
+		m.ScaleMode = "log"
+	} else {
+		m.ScaleMode = "linear"
+	}
+	o++
+	switch data[o] {
+	case 0:
+		m.Category = "crypto"
+	case 1:
+		m.Category = "political"
+	case 2:
+		m.Category = "macro"
+	default:
+		m.Category = "other"
+	}
 	return m, nil
 }
 

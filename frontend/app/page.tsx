@@ -2,82 +2,25 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { formatPrice, formatUsd, type MarketDTO } from "../lib/amm";
+import {
+  DEMO_PREVIEW_MARKETS,
+  formatOutcome,
+  formatUsd,
+  type MarketDTO,
+} from "../lib/amm";
 
-const DEMO_PREVIEW_MARKETS: MarketDTO[] = [
-  {
-    pubkey: "demo-sol-usd",
-    authority: "DemoLP1111111111111111111111111111111111111",
-    marketId: 1,
-    usdcMint: "MockUSDC11111111111111111111111111111111111",
-    vault: "DemoVault1111111111111111111111111111111111",
-    pythFeedId: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
-    t0: Math.floor(Date.now() / 1000) - 3600,
-    expiry: Math.floor(Date.now() / 1000) + 86400 * 3,
-    resolvedAt: 0,
-    k0: 185_000_000,
-    b0: 1_000_000_000,
-    k: 185_000_000,
-    b: 1_000_000_000,
-    mu: Math.log(148.5),
-    sigma: 0.085,
-    gamma: 0.5,
-    feeRate: 0.002,
-    status: "active",
-    finalX: 0,
-    finalPriceE6: 0,
-    tradeCount: 0,
-    claimedCount: 0,
-    paused: false,
-    adminResolved: false,
-    maxPositionCollateral: 250_000_000,
-    maxMarketVault: 5_000_000_000,
-    releasedCash: 0,
-    withdrawnReleased: 0,
-    totalCollateral: 0,
-    accruedFees: 0,
-    lpResidualClaimed: false,
-    label: "SOL / USD · Short Devnet Market",
-  },
-  {
-    pubkey: "demo-btc-usd",
-    authority: "DemoLP1111111111111111111111111111111111111",
-    marketId: 2,
-    usdcMint: "MockUSDC11111111111111111111111111111111111",
-    vault: "DemoVault2111111111111111111111111111111111",
-    pythFeedId: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
-    t0: Math.floor(Date.now() / 1000) - 3600,
-    expiry: Math.floor(Date.now() / 1000) + 86400 * 10,
-    resolvedAt: 0,
-    k0: 185_000_000,
-    b0: 1_000_000_000,
-    k: 185_000_000,
-    b: 1_000_000_000,
-    mu: Math.log(96_500),
-    sigma: 0.065,
-    gamma: 0.5,
-    feeRate: 0.002,
-    status: "active",
-    finalX: 0,
-    finalPriceE6: 0,
-    tradeCount: 0,
-    claimedCount: 0,
-    paused: false,
-    adminResolved: false,
-    maxPositionCollateral: 250_000_000,
-    maxMarketVault: 5_000_000_000,
-    releasedCash: 0,
-    withdrawnReleased: 0,
-    totalCollateral: 0,
-    accruedFees: 0,
-    lpResidualClaimed: false,
-    label: "BTC / USD · Open Through Judging",
-  },
+const CATEGORIES: Array<{ id: string; label: string }> = [
+  { id: "all", label: "All Markets" },
+  { id: "crypto", label: "Crypto" },
+  { id: "political", label: "Political" },
+  { id: "macro", label: "Macro" },
+  { id: "other", label: "Sports & Other" },
 ];
 
 export default function HomePage() {
   const [markets, setMarkets] = useState<MarketDTO[]>([]);
   const [isPreview, setIsPreview] = useState(false);
+  const [activeCategory, setActiveCategory] = useState<string>("all");
 
   useEffect(() => {
     fetch("/api/markets")
@@ -97,6 +40,11 @@ export default function HomePage() {
       });
   }, []);
 
+  const filtered =
+    activeCategory === "all"
+      ? markets
+      : markets.filter((m) => (m.category ?? "crypto") === activeCategory);
+
   return (
     <div className="space-y-10">
       {/* Hero */}
@@ -109,7 +57,7 @@ export default function HomePage() {
             Trade the whole curve, not one strike.
           </h1>
           <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
-            Express your exact view on where an asset lands and how confident you are in{" "}
+            Express your exact view on where an asset, election seat count, or macro print lands in{" "}
             <strong className="text-slate-900">one single trade</strong>. Powered by Paradigm&apos;s
             constant-L2 distribution AMM and a pm-AMM{" "}
             <code className="text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded text-sm">
@@ -135,59 +83,84 @@ export default function HomePage() {
       </section>
 
       {/* Markets Grid (Airbnb listing cards style) */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
+      <section className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold text-slate-900">
-            {isPreview ? "Preview Markets (Deploy Program to Seed Devnet)" : "Live Devnet Markets"}
+            {isPreview ? "Preview Markets (Crypto, Political, Macro, Sports)" : "Live Devnet Markets"}
           </h2>
-          <span className="text-xs text-slate-500">Settled via Pyth PriceUpdateV2</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setActiveCategory(cat.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  activeCategory === cat.id
+                    ? "bg-teal-600 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {markets.map((m) => (
-            <Link
-              key={m.pubkey}
-              href={`/market/${m.pubkey}`}
-              className="group block bg-white border border-slate-200 rounded-2xl p-6 shadow-xs hover:shadow-md hover:border-teal-300 transition-all"
-            >
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-100">
-                  {m.status === "active" ? "Open" : "Resolved"}
-                </span>
-                <span className="text-xs text-slate-500">
-                  {new Date(m.expiry * 1000).toUTCString().slice(0, 16)}
-                </span>
-              </div>
+          {filtered.map((m) => {
+            const scaleMode = m.scaleMode ?? "log";
+            const unit = m.unit ?? "USD";
+            return (
+              <Link
+                key={m.pubkey}
+                href={`/market/${m.pubkey}`}
+                className="group block bg-white border border-slate-200 rounded-2xl p-6 shadow-xs hover:shadow-md hover:border-teal-300 transition-all"
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-100 capitalize">
+                      {m.category ?? "crypto"}
+                    </span>
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                      {m.status === "active" ? "Open" : "Resolved"}
+                    </span>
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    {new Date(m.expiry * 1000).toUTCString().slice(0, 16)}
+                  </span>
+                </div>
 
-              <h3 className="text-lg font-bold text-slate-900 group-hover:text-teal-700 transition-colors">
-                {m.label ?? `Market #${m.marketId}`}
-              </h3>
-              <p className="text-xs text-slate-500 mt-1 font-mono truncate">{m.pubkey}</p>
+                <h3 className="text-lg font-bold text-slate-900 group-hover:text-teal-700 transition-colors">
+                  {m.label ?? `Market #${m.marketId}`}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 font-mono truncate">{m.pubkey}</p>
 
-              <div className="grid grid-cols-2 gap-3 mt-5 pt-4 border-t border-slate-100 text-xs">
-                <div>
-                  <div className="text-slate-500">Implied Mean (μ)</div>
-                  <div className="font-mono font-semibold text-slate-900 text-sm mt-0.5">
-                    {formatPrice(m.mu)}
+                <div className="grid grid-cols-2 gap-3 mt-5 pt-4 border-t border-slate-100 text-xs">
+                  <div>
+                    <div className="text-slate-500">Implied Mean (μ)</div>
+                    <div className="font-mono font-semibold text-slate-900 text-sm mt-0.5">
+                      {formatOutcome(m.mu, scaleMode, unit)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">1σ Range</div>
+                    <div className="font-mono font-semibold text-slate-900 text-sm mt-0.5">
+                      {scaleMode === "log"
+                        ? `±${(m.sigma * 100).toFixed(1)}%`
+                        : `±${m.sigma.toFixed(1)} ${unit}`}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Pool Backing</div>
+                    <div className="font-mono text-slate-700 mt-0.5">${formatUsd(m.b)}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Trades</div>
+                    <div className="font-mono text-slate-700 mt-0.5">{m.tradeCount}</div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-slate-500">1σ Range</div>
-                  <div className="font-mono font-semibold text-slate-900 text-sm mt-0.5">
-                    ±{(m.sigma * 100).toFixed(1)}%
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500">Pool Backing</div>
-                  <div className="font-mono text-slate-700 mt-0.5">${formatUsd(m.b)}</div>
-                </div>
-                <div>
-                  <div className="text-slate-500">Trades</div>
-                  <div className="font-mono text-slate-700 mt-0.5">{m.tradeCount}</div>
-                </div>
-              </div>
-            </Link>
-          ))}
+              </Link>
+            );
+          })}
         </div>
       </section>
 

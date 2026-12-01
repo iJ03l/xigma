@@ -13,7 +13,7 @@ import {
   computeSigmaMin,
   evalCurve,
   floatToI80F48,
-  formatPrice,
+  formatOutcome,
   formatUsd,
   probInRange,
   type MarketDTO,
@@ -69,8 +69,18 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
   const [txErr, setTxErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const [rangeLow, setRangeLow] = useState<number>(() => Math.round(Math.exp(market.mu - market.sigma)));
-  const [rangeHigh, setRangeHigh] = useState<number>(() => Math.round(Math.exp(market.mu + market.sigma)));
+  const scaleMode = market.scaleMode ?? "log";
+  const unit = market.unit ?? "USD";
+  const [rangeLow, setRangeLow] = useState<number>(() =>
+    scaleMode === "log"
+      ? Math.round(Math.exp(market.mu - market.sigma))
+      : Number((market.mu - market.sigma).toFixed(1))
+  );
+  const [rangeHigh, setRangeHigh] = useState<number>(() =>
+    scaleMode === "log"
+      ? Math.round(Math.exp(market.mu + market.sigma))
+      : Number((market.mu + market.sigma).toFixed(1))
+  );
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef<"mu" | "sigma" | null>(null);
@@ -271,8 +281,8 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
     }
   };
 
-  const pRangeBefore = probInRange(market.mu, market.sigma, rangeLow, rangeHigh);
-  const pRangeAfter = probInRange(toMu, toSigma, rangeLow, rangeHigh);
+  const pRangeBefore = probInRange(market.mu, market.sigma, rangeLow, rangeHigh, scaleMode);
+  const pRangeAfter = probInRange(toMu, toSigma, rangeLow, rangeHigh, scaleMode);
   const maxProfit = quote ? Math.max(0, quote.peakNew - quote.peakOld) : 0;
 
   return (
@@ -334,7 +344,7 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
           {/* Proposed User Curve (teal solid) */}
           <path d={newPath} fill="none" stroke="#0d9488" strokeWidth="3" />
 
-          {/* X-axis price ticks */}
+          {/* X-axis ticks */}
           {[-3, -2, -1, 0, 1, 2, 3].map((kSig) => {
             const x = market.mu + kSig * market.sigma;
             const px = toSvgX(x);
@@ -342,7 +352,7 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
               <g key={kSig}>
                 <line x1={px} y1={padT + plotH} x2={px} y2={padT + plotH + 5} stroke="#94a3b8" />
                 <text x={px} y={height - 14} textAnchor="middle" fill="#475569" fontSize="11">
-                  {formatPrice(x)}
+                  {formatOutcome(x, scaleMode, unit)}
                 </text>
               </g>
             );
@@ -380,8 +390,10 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
           <div>
             <label className="flex justify-between text-xs text-slate-600 mb-1.5">
-              <span>Target Mean Price (μ)</span>
-              <span className="font-mono font-semibold text-slate-900">{formatPrice(toMu)}</span>
+              <span>Target Mean (μ)</span>
+              <span className="font-mono font-semibold text-slate-900">
+                {formatOutcome(toMu, scaleMode, unit)}
+              </span>
             </label>
             <input
               type="range"
@@ -395,8 +407,10 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
           </div>
           <div>
             <label className="flex justify-between text-xs text-slate-600 mb-1.5">
-              <span>Conviction Width (σ, min {sigmaMin.toFixed(4)})</span>
-              <span className="font-mono font-semibold text-slate-900">{(toSigma * 100).toFixed(2)}%</span>
+              <span>Conviction Width (σ, min {sigmaMin.toFixed(3)})</span>
+              <span className="font-mono font-semibold text-slate-900">
+                {scaleMode === "log" ? `${(toSigma * 100).toFixed(2)}%` : `±${toSigma.toFixed(2)} ${unit}`}
+              </span>
             </label>
             <input
               type="range"

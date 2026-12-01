@@ -40,6 +40,10 @@ pub struct InitMarketParams {
     pub max_position_collateral: u64,
     /// Per-market max vault cap (micro-USDC)
     pub max_market_vault: u64,
+    /// Log-space (crypto) vs Linear-space (political/macro scalar)
+    pub scale_mode: ScaleMode,
+    /// Market category
+    pub category: MarketCategory,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
@@ -112,6 +116,8 @@ pub mod xigma {
         market.total_collateral = 0;
         market.accrued_fees = 0;
         market.lp_residual_claimed = false;
+        market.scale_mode = params.scale_mode;
+        market.category = params.category;
         market.bump = ctx.bumps.market;
         market.vault_bump = ctx.bumps.vault;
 
@@ -316,6 +322,7 @@ pub mod xigma {
             XigmaError::PythConfidenceTooWide
         );
 
+        require!(market.scale_mode == ScaleMode::Log, XigmaError::InvalidParams);
         // Convert Pyth (price * 10^exponent) -> I80F48 ln(price) and micro-USD display price
         let (final_x, final_price_e6) = pyth_price_to_log_and_e6(msg.price, msg.exponent)?;
 
@@ -329,24 +336,33 @@ pub mod xigma {
         Ok(())
     }
 
-    /// Devnet-only fallback resolution if Pyth Hermes is unavailable during demo.
+    /// Devnet-only fallback & scalar market resolution (supports both Log and Linear markets).
     #[cfg(feature = "devnet-admin-resolve")]
-    pub fn admin_resolve(ctx: Context<AdminResolve>, final_price_e6: u64) -> Result<()> {
+    pub fn admin_resolve(ctx: Context<AdminResolve>, final_value_e6: i64) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
         let market = &mut ctx.accounts.market;
         require!(market.status == MarketStatus::Active, XigmaError::MarketAlreadyResolved);
         require!(now >= market.expiry, XigmaError::MarketNotExpired);
-        require!(final_price_e6 > 0, XigmaError::PythPriceNonPositive);
 
-        let price_fp = from_u64(final_price_e6);
         let million_fp = from_u64(1_000_000);
-        let final_x = ln_fp(price_fp)? - ln_fp(million_fp)?;
+        let final_x = match market.scale_mode {
+            ScaleMode::Log => {
+                require!(final_value_e6 > 0, XigmaError::PythPriceNonPositive);
+                let val_fp = from_u64(final_value_e6 as u64);
+                ln_fp(val_fp)? - ln_fp(million_fp)?
+            }
+            ScaleMode::Linear => {
+                let abs_fp = from_u64(final_value_e6.unsigned_abs());
+                let scaled = div_fp(abs_fp, million_fp)?;
+                if final_value_e6 < 0 { -scaled } else { scaled }
+            }
+        };
 
         accrue_market_internal(market, market.expiry)?;
         market.status = MarketStatus::Resolved;
         market.resolved_at = now;
         market.final_x = final_x;
-        market.final_price_e6 = final_price_e6;
+        market.final_price_e6 = final_value_e6.unsigned_abs();
         market.admin_resolved = true;
 
         Ok(())

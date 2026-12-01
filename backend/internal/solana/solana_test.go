@@ -51,7 +51,7 @@ func TestDeriveATAAndBuildFaucetTx(t *testing.T) {
 }
 
 func TestDecodeMarketAndPosition(t *testing.T) {
-	mData := make([]byte, 406)
+	mData := make([]byte, 408)
 	disc := AccountDiscriminator("Market")
 	copy(mData[:8], disc[:])
 	binary.LittleEndian.PutUint64(mData[40:48], 42) // market_id

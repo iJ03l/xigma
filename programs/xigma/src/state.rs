@@ -12,6 +12,20 @@ pub enum PositionKind {
     Trader,
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum ScaleMode {
+    Log,
+    Linear,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum MarketCategory {
+    Crypto,
+    Political,
+    Macro,
+    Other,
+}
+
 #[account]
 #[derive(InitSpace)]
 pub struct Market {
@@ -77,6 +91,10 @@ pub struct Market {
     pub accrued_fees: u64,
     /// Whether LP residual has been claimed
     pub lp_residual_claimed: bool,
+    /// Log-space (crypto prices) vs Linear-space (political seats, %, macro scalars)
+    pub scale_mode: ScaleMode,
+    /// Market category tag
+    pub category: MarketCategory,
     /// Market PDA bump
     pub bump: u8,
     /// Vault PDA bump
