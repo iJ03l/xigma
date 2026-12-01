@@ -1,0 +1,361 @@
+package api
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/iJ03l/xigma/backend/internal/amm"
+	"github.com/iJ03l/xigma/backend/internal/solana"
+)
+
+type Config struct {
+	SolanaRPCURL string
+	ProgramID    string
+	UsdcMint     string
+	HermesURL    string
+	FaucetSecret string // base58 or JSON-array 64-byte Solana keypair secret
+}
+
+type FeedbackStore interface {
+	Insert(ctx context.Context, item FeedbackItem) error
+	List(ctx context.Context) ([]FeedbackItem, error)
+}
+
+type FeedbackItem struct {
+	ID            int64  `json:"id"`
+	Wallet        string `json:"wallet"`
+	MarketPubkey  string `json:"marketPubkey"`
+	Q1WhatTrade   string `json:"q1WhatTrade"`
+	Q2Confusing   string `json:"q2Confusing"`
+	Q3RealMoney   string `json:"q3RealMoney"`
+	CreatedAt     int64  `json:"createdAt"`
+}
+
+type Server struct {
+	cfg      Config
+	sol      *solana.Client
+	http     *http.Client
+	feedback FeedbackStore
+}
+
+func NewServer(cfg Config, feedback FeedbackStore) *Server {
+	if cfg.SolanaRPCURL == "" {
+		cfg.SolanaRPCURL = "https://api.devnet.solana.com"
+	}
+	if cfg.HermesURL == "" {
+		cfg.HermesURL = "https://hermes.pyth.network"
+	}
+	return &Server{
+		cfg:      cfg,
+		sol:      solana.NewClient(cfg.SolanaRPCURL),
+		http:     &http.Client{Timeout: 8 * time.Second},
+		feedback: feedback,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/markets", s.handleListMarkets)
+	mux.HandleFunc("GET /api/positions/{owner}", s.handlePositionsByOwner)
+	mux.HandleFunc("POST /api/quote", s.handleQuote)
+	mux.HandleFunc("POST /api/compare/fit", s.handleCompareFit)
+	mux.HandleFunc("GET /api/pyth/latest", s.handlePythLatest)
+	mux.HandleFunc("POST /api/faucet", s.handleFaucet)
+	mux.HandleFunc("GET /api/feedback", s.handleListFeedback)
+	mux.HandleFunc("POST /api/feedback", s.handleCreateFeedback)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func logJSON(level, msg string, fields map[string]any) {
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	fields["level"] = level
+	fields["message"] = msg
+	b, _ := json.Marshal(fields)
+	fmt.Fprintln(os.Stderr, string(b))
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"service":   "xigma-api",
+		"cluster":   "devnet",
+		"programId": s.cfg.ProgramID,
+		"usdcMint":  s.cfg.UsdcMint,
+	})
+}
+
+func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.ProgramID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"markets": []any{}})
+		return
+	}
+	accs, err := s.sol.GetProgramAccountsByDisc(r.Context(), s.cfg.ProgramID, "Market")
+	if err != nil {
+		logJSON("error", "getProgramAccounts Market failed", map[string]any{"error": err.Error()})
+		writeError(w, http.StatusBadGateway, "failed to fetch devnet markets")
+		return
+	}
+	markets := make([]*solana.MarketAccount, 0, len(accs))
+	for _, a := range accs {
+		m, err := solana.DecodeMarketAccount(a.Pubkey, a.Data)
+		if err != nil {
+			continue
+		}
+		markets = append(markets, m)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"markets": markets})
+}
+
+func (s *Server) handlePositionsByOwner(w http.ResponseWriter, r *http.Request) {
+	owner := r.PathValue("owner")
+	if owner == "" || s.cfg.ProgramID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"positions": []any{}})
+		return
+	}
+	accs, err := s.sol.GetProgramAccountsByDisc(r.Context(), s.cfg.ProgramID, "Position")
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
+		return
+	}
+	positions := make([]*solana.PositionAccount, 0)
+	for _, a := range accs {
+		p, err := solana.DecodePositionAccount(a.Pubkey, a.Data)
+		if err != nil {
+			continue
+		}
+		if p.Owner == owner {
+			positions = append(positions, p)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"positions": positions})
+}
+
+type quoteRequest struct {
+	FromMu    float64 `json:"fromMu"`
+	FromSigma float64 `json:"fromSigma"`
+	ToMu      float64 `json:"toMu"`
+	ToSigma   float64 `json:"toSigma"`
+	K         float64 `json:"k"`
+	B         float64 `json:"b"`
+	FeeRate   float64 `json:"feeRate"`
+	Strike    float64 `json:"strike,omitempty"`
+}
+
+func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
+	var req quoteRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.FromSigma <= 0 || req.ToSigma <= 0 || req.K <= 0 || req.B <= 0 {
+		writeError(w, http.StatusBadRequest, "fromSigma, toSigma, k, and b must be positive")
+		return
+	}
+	if req.ToSigma < req.FromSigma/3.0 {
+		writeError(w, http.StatusBadRequest, "toSigma cannot narrow more than 3x per trade")
+		return
+	}
+	q := amm.QuoteTrade(req.FromMu, req.FromSigma, req.ToMu, req.ToSigma, req.K, req.B, req.FeeRate)
+	if q.SigmaMin > 0 && req.ToSigma < q.SigmaMin {
+		writeError(w, http.StatusBadRequest, "toSigma below backing minimum sigma_min")
+		return
+	}
+
+	resp := map[string]any{
+		"quote": q,
+	}
+	if req.Strike > 0 {
+		logK := math.Log(req.Strike)
+		resp["impliedProbBefore"] = amm.StdNormalCDF((req.FromMu - logK) / req.FromSigma)
+		resp["impliedProbAfter"] = amm.StdNormalCDF((req.ToMu - logK) / req.ToSigma)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+type compareFitRequest struct {
+	Strikes []amm.StrikeQuote `json:"strikes"`
+}
+
+func (s *Server) handleCompareFit(w http.ResponseWriter, r *http.Request) {
+	var req compareFitRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	fit, err := amm.FitProbitFromStrikes(req.Strikes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, fit)
+}
+
+func (s *Server) handlePythLatest(w http.ResponseWriter, r *http.Request) {
+	feedID := strings.TrimPrefix(r.URL.Query().Get("feedId"), "0x")
+	if feedID == "" {
+		writeError(w, http.StatusBadRequest, "missing feedId query param")
+		return
+	}
+	url := fmt.Sprintf("%s/v2/updates/price/latest?ids[]=%s&encoding=base64", strings.TrimRight(s.cfg.HermesURL, "/"), feedID)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to reach Pyth Hermes")
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 512*1024))
+}
+
+type faucetRequest struct {
+	Wallet    string `json:"wallet"`
+	AmountUsd uint64 `json:"amountUsd,omitempty"`
+}
+
+func parseFaucetSecret(secret string) (ed25519.PrivateKey, error) {
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return nil, fmt.Errorf("faucet authority secret not configured")
+	}
+	if strings.HasPrefix(secret, "[") {
+		var arr []byte
+		if err := json.Unmarshal([]byte(secret), &arr); err != nil {
+			return nil, err
+		}
+		if len(arr) != 64 {
+			return nil, fmt.Errorf("expected 64-byte keypair array, got %d", len(arr))
+		}
+		return ed25519.PrivateKey(arr), nil
+	}
+	if b, err := solana.Base58Decode(secret); err == nil && len(b) == 64 {
+		return ed25519.PrivateKey(b), nil
+	}
+	if b, err := base64.StdEncoding.DecodeString(secret); err == nil && len(b) == 64 {
+		return ed25519.PrivateKey(b), nil
+	}
+	return nil, fmt.Errorf("unsupported FAUCET_AUTHORITY_SECRET format")
+}
+
+func (s *Server) handleFaucet(w http.ResponseWriter, r *http.Request) {
+	var req faucetRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	recipient, err := solana.DecodePubkey(strings.TrimSpace(req.Wallet))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid Solana wallet address")
+		return
+	}
+	mint, err := solana.DecodePubkey(strings.TrimSpace(s.cfg.UsdcMint))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "mock-USDC mint not configured")
+		return
+	}
+	priv, err := parseFaucetSecret(s.cfg.FaucetSecret)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	usd := req.AmountUsd
+	if usd == 0 || usd > 1000 {
+		usd = 1000
+	}
+	amountMicro := usd * 1_000_000
+
+	bh, err := s.sol.GetLatestBlockhash(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to get devnet blockhash")
+		return
+	}
+	txB64, ata, err := solana.BuildSignedFaucetTx(priv, mint, recipient, amountMicro, bh)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	sig, err := s.sol.SendTransaction(r.Context(), txB64)
+	if err != nil {
+		logJSON("error", "faucet sendTransaction failed", map[string]any{"error": err.Error(), "wallet": req.Wallet})
+		writeError(w, http.StatusBadGateway, "devnet faucet tx failed: "+err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"signature": sig,
+		"ata":       solana.Base58Encode(ata[:]),
+		"amountUsd": usd,
+		"cluster":   "devnet",
+	})
+}
+
+func (s *Server) handleListFeedback(w http.ResponseWriter, r *http.Request) {
+	if s.feedback == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"feedback": []any{}})
+		return
+	}
+	items, err := s.feedback.List(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load feedback")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"feedback": items})
+}
+
+func (s *Server) handleCreateFeedback(w http.ResponseWriter, r *http.Request) {
+	var item FeedbackItem
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&item); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(item.Q1WhatTrade) == "" && strings.TrimSpace(item.Q2Confusing) == "" && strings.TrimSpace(item.Q3RealMoney) == "" {
+		writeError(w, http.StatusBadRequest, "please answer at least one feedback question")
+		return
+	}
+	item.CreatedAt = time.Now().Unix()
+	if s.feedback != nil {
+		if err := s.feedback.Insert(r.Context(), item); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to save feedback")
+			return
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "item": item})
+}

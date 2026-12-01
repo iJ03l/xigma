@@ -1,0 +1,26 @@
+[package]
+name = "xigma"
+version = "0.1.0"
+description = "Xigma — Gaussian distribution AMM with pm-AMM time-decay liquidity schedule on Solana"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "xigma"
+
+[features]
+default = ["devnet-admin-resolve"]
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+devnet-admin-resolve = []
+
+[dependencies]
+anchor-lang = "0.31.1"
+anchor-spl = "0.31.1"
+pyth-solana-receiver-sdk = "=1.0.1"
+
+[dev-dependencies]
+serde_json = "1.0"

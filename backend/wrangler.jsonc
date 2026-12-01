@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "xigma-api",
+  "main": "./build/worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+  },
+  "vars": {
+    "SOLANA_RPC_URL": "https://api.devnet.solana.com",
+    "PYTH_HERMES_URL": "https://hermes.pyth.network",
+    "XIGMA_PROGRAM_ID": "Xigma11111111111111111111111111111111111111",
+    "MOCK_USDC_MINT": ""
+  },
+  "build": {
+    "command": "npm run build"
+  }
+}

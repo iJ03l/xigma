@@ -1,0 +1,618 @@
+package solana
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"strings"
+
+	"filippo.io/edwards25519"
+)
+
+const (
+	SystemProgramID = "11111111111111111111111111111111"
+	TokenProgramID  = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+	AssocTokenID    = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+	I80F48Scale     = float64(int64(1) << 48)
+)
+
+const b58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+var b58Index = func() [256]int8 {
+	var t [256]int8
+	for i := range t {
+		t[i] = -1
+	}
+	for i, c := range b58Alphabet {
+		t[c] = int8(i)
+	}
+	return t
+}()
+
+func Base58Encode(input []byte) string {
+	if len(input) == 0 {
+		return ""
+	}
+	zeros := 0
+	for zeros < len(input) && input[zeros] == 0 {
+		zeros++
+	}
+	buf := make([]byte, len(input)*138/100+1)
+	length := 0
+	for _, b := range input {
+		carry := int(b)
+		i := 0
+		for it := len(buf) - 1; (carry != 0 || i < length) && it >= 0; it-- {
+			carry += 256 * int(buf[it])
+			buf[it] = byte(carry % 58)
+			carry /= 58
+			i++
+		}
+		length = i
+	}
+	start := len(buf) - length
+	for start < len(buf) && buf[start] == 0 {
+		start++
+	}
+	var out strings.Builder
+	out.Grow(zeros + (len(buf) - start))
+	for i := 0; i < zeros; i++ {
+		out.WriteByte('1')
+	}
+	for i := start; i < len(buf); i++ {
+		out.WriteByte(b58Alphabet[buf[i]])
+	}
+	return out.String()
+}
+
+func Base58Decode(s string) ([]byte, error) {
+	if s == "" {
+		return nil, errors.New("empty base58 string")
+	}
+	zeros := 0
+	for zeros < len(s) && s[zeros] == '1' {
+		zeros++
+	}
+	buf := make([]byte, len(s)*733/1000+1)
+	length := 0
+	for i := zeros; i < len(s); i++ {
+		ch := s[i]
+		val := int(b58Index[ch])
+		if val == -1 {
+			return nil, fmt.Errorf("invalid base58 char: %c", ch)
+		}
+		carry := val
+		j := 0
+		for it := len(buf) - 1; (carry != 0 || j < length) && it >= 0; it-- {
+			carry += 58 * int(buf[it])
+			buf[it] = byte(carry % 256)
+			carry /= 256
+			j++
+		}
+		length = j
+	}
+	start := len(buf) - length
+	for start < len(buf) && buf[start] == 0 {
+		start++
+	}
+	out := make([]byte, zeros+(len(buf)-start))
+	copy(out[zeros:], buf[start:])
+	return out, nil
+}
+
+func DecodePubkey(s string) ([32]byte, error) {
+	var pk [32]byte
+	b, err := Base58Decode(s)
+	if err != nil {
+		return pk, err
+	}
+	if len(b) != 32 {
+		return pk, fmt.Errorf("expected 32-byte pubkey, got %d", len(b))
+	}
+	copy(pk[:], b)
+	return pk, nil
+}
+
+func FindProgramAddress(seeds [][]byte, programID [32]byte) ([32]byte, uint8, error) {
+	var pda [32]byte
+	for bump := 255; bump >= 0; bump-- {
+		h := sha256.New()
+		for _, s := range seeds {
+			h.Write(s)
+		}
+		h.Write([]byte{byte(bump)})
+		h.Write(programID[:])
+		h.Write([]byte("ProgramDerivedAddress"))
+		candidate := h.Sum(nil)
+		// Off-curve check: if SetBytes fails, it is NOT on Ed25519 curve => valid PDA
+		if _, err := new(edwards25519.Point).SetBytes(candidate); err != nil {
+			copy(pda[:], candidate)
+			return pda, uint8(bump), nil
+		}
+	}
+	return pda, 0, errors.New("unable to find viable PDA")
+}
+
+func DeriveAssociatedTokenAddress(owner, mint [32]byte) ([32]byte, error) {
+	tokenProg, _ := DecodePubkey(TokenProgramID)
+	assocProg, _ := DecodePubkey(AssocTokenID)
+	pda, _, err := FindProgramAddress([][]byte{owner[:], tokenProg[:], mint[:]}, assocProg)
+	return pda, err
+}
+
+// AccountDiscriminator computes Anchor's 8-byte account discriminator: sha256("account:<Name>")[0..8]
+func AccountDiscriminator(name string) [8]byte {
+	sum := sha256.Sum256([]byte("account:" + name))
+	var out [8]byte
+	copy(out[:], sum[:8])
+	return out
+}
+
+func readI128ToFloat64(b []byte) float64 {
+	lo := binary.LittleEndian.Uint64(b[0:8])
+	hi := int64(binary.LittleEndian.Uint64(b[8:16]))
+	return float64(hi)*math.Ldexp(1.0, 64-48) + float64(lo)*math.Ldexp(1.0, -48)
+}
+
+type MarketAccount struct {
+	Pubkey                string  `json:"pubkey"`
+	Authority             string  `json:"authority"`
+	MarketID              uint64  `json:"marketId"`
+	UsdcMint              string  `json:"usdcMint"`
+	Vault                 string  `json:"vault"`
+	PythFeedID            string  `json:"pythFeedId"`
+	T0                    int64   `json:"t0"`
+	Expiry                int64   `json:"expiry"`
+	ResolvedAt            int64   `json:"resolvedAt"`
+	K0                    float64 `json:"k0"`
+	B0                    float64 `json:"b0"`
+	K                     float64 `json:"k"`
+	B                     float64 `json:"b"`
+	Mu                    float64 `json:"mu"`
+	Sigma                 float64 `json:"sigma"`
+	Gamma                 float64 `json:"gamma"`
+	FeeRate               float64 `json:"feeRate"`
+	Status                string  `json:"status"`
+	FinalX                float64 `json:"finalX"`
+	FinalPriceE6          uint64  `json:"finalPriceE6"`
+	TradeCount            uint64  `json:"tradeCount"`
+	ClaimedCount          uint64  `json:"claimedCount"`
+	Paused                bool    `json:"paused"`
+	AdminResolved         bool    `json:"adminResolved"`
+	MaxPositionCollateral uint64  `json:"maxPositionCollateral"`
+	MaxMarketVault        uint64  `json:"maxMarketVault"`
+	ReleasedCash          uint64  `json:"releasedCash"`
+	WithdrawnReleased     uint64  `json:"withdrawnReleased"`
+	TotalCollateral       uint64  `json:"totalCollateral"`
+	AccruedFees           uint64  `json:"accruedFees"`
+	LpResidualClaimed     bool    `json:"lpResidualClaimed"`
+}
+
+type PositionAccount struct {
+	Pubkey     string  `json:"pubkey"`
+	Market     string  `json:"market"`
+	Owner      string  `json:"owner"`
+	Index      uint64  `json:"index"`
+	Kind       string  `json:"kind"`
+	FromMu     float64 `json:"fromMu"`
+	FromSigma  float64 `json:"fromSigma"`
+	ToMu       float64 `json:"toMu"`
+	ToSigma    float64 `json:"toSigma"`
+	K          float64 `json:"k"`
+	Collateral uint64  `json:"collateral"`
+	FeePaid    uint64  `json:"feePaid"`
+	Claimed    bool    `json:"claimed"`
+}
+
+func DecodeMarketAccount(pubkey string, data []byte) (*MarketAccount, error) {
+	if len(data) < 406 {
+		return nil, fmt.Errorf("market account too short: %d", len(data))
+	}
+	disc := AccountDiscriminator("Market")
+	if !bytes.Equal(data[:8], disc[:]) {
+		return nil, errors.New("invalid Market discriminator")
+	}
+	o := 8
+	m := &MarketAccount{Pubkey: pubkey}
+	m.Authority = Base58Encode(data[o : o+32]); o += 32
+	m.MarketID = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.UsdcMint = Base58Encode(data[o : o+32]); o += 32
+	m.Vault = Base58Encode(data[o : o+32]); o += 32
+	m.PythFeedID = fmt.Sprintf("%x", data[o:o+32]); o += 32
+	m.T0 = int64(binary.LittleEndian.Uint64(data[o : o+8])); o += 8
+	m.Expiry = int64(binary.LittleEndian.Uint64(data[o : o+8])); o += 8
+	m.ResolvedAt = int64(binary.LittleEndian.Uint64(data[o : o+8])); o += 8
+	m.K0 = readI128ToFloat64(data[o : o+16]); o += 16
+	m.B0 = readI128ToFloat64(data[o : o+16]); o += 16
+	m.K = readI128ToFloat64(data[o : o+16]); o += 16
+	m.B = readI128ToFloat64(data[o : o+16]); o += 16
+	m.Mu = readI128ToFloat64(data[o : o+16]); o += 16
+	m.Sigma = readI128ToFloat64(data[o : o+16]); o += 16
+	m.Gamma = readI128ToFloat64(data[o : o+16]); o += 16
+	m.FeeRate = readI128ToFloat64(data[o : o+16]); o += 16
+	if data[o] == 0 {
+		m.Status = "active"
+	} else {
+		m.Status = "resolved"
+	}
+	o++
+	m.FinalX = readI128ToFloat64(data[o : o+16]); o += 16
+	m.FinalPriceE6 = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.TradeCount = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.ClaimedCount = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.Paused = data[o] != 0; o++
+	m.AdminResolved = data[o] != 0; o++
+	m.MaxPositionCollateral = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.MaxMarketVault = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	o += 16 // skip crystallized_liability
+	m.ReleasedCash = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.WithdrawnReleased = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.TotalCollateral = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.AccruedFees = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	m.LpResidualClaimed = data[o] != 0
+	return m, nil
+}
+
+func DecodePositionAccount(pubkey string, data []byte) (*PositionAccount, error) {
+	if len(data) < 187 {
+		return nil, fmt.Errorf("position account too short: %d", len(data))
+	}
+	disc := AccountDiscriminator("Position")
+	if !bytes.Equal(data[:8], disc[:]) {
+		return nil, errors.New("invalid Position discriminator")
+	}
+	o := 8
+	p := &PositionAccount{Pubkey: pubkey}
+	p.Market = Base58Encode(data[o : o+32]); o += 32
+	p.Owner = Base58Encode(data[o : o+32]); o += 32
+	p.Index = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	if data[o] == 0 {
+		p.Kind = "lp"
+	} else {
+		p.Kind = "trader"
+	}
+	o++
+	p.FromMu = readI128ToFloat64(data[o : o+16]); o += 16
+	p.FromSigma = readI128ToFloat64(data[o : o+16]); o += 16
+	p.ToMu = readI128ToFloat64(data[o : o+16]); o += 16
+	p.ToSigma = readI128ToFloat64(data[o : o+16]); o += 16
+	p.K = readI128ToFloat64(data[o : o+16]); o += 16
+	p.Collateral = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	p.FeePaid = binary.LittleEndian.Uint64(data[o : o+8]); o += 8
+	p.Claimed = data[o] != 0
+	return p, nil
+}
+
+// ============================================================================
+// Solana Legacy Transaction Builder & Signer (ATA CreateIdempotent + SPL MintTo)
+// ============================================================================
+
+type AccountMeta struct {
+	Pubkey     [32]byte
+	IsSigner   bool
+	IsWritable bool
+}
+
+type Instruction struct {
+	ProgramID [32]byte
+	Accounts  []AccountMeta
+	Data      []byte
+}
+
+func appendCompactU16(buf *bytes.Buffer, v int) {
+	for {
+		elem := byte(v & 0x7f)
+		v >>= 7
+		if v == 0 {
+			buf.WriteByte(elem)
+			break
+		}
+		buf.WriteByte(elem | 0x80)
+	}
+}
+
+// BuildSignedFaucetTx builds & signs a Solana transaction that:
+// 1. Creates the recipient's Associated Token Account idempotently (payer = faucetAuthority)
+// 2. Mints `amount` mock-USDC (6 decimals) to that ATA (mintAuthority = faucetAuthority)
+func BuildSignedFaucetTx(
+	faucetKey ed25519.PrivateKey,
+	mint [32]byte,
+	recipient [32]byte,
+	amount uint64,
+	recentBlockhash [32]byte,
+) (string, [32]byte, error) {
+	if len(faucetKey) != ed25519.PrivateKeySize {
+		return "", [32]byte{}, errors.New("invalid ed25519 private key length")
+	}
+	var payer [32]byte
+	copy(payer[:], faucetKey.Public().(ed25519.PublicKey))
+
+	ata, err := DeriveAssociatedTokenAddress(recipient, mint)
+	if err != nil {
+		return "", [32]byte{}, err
+	}
+
+	sysProg, _ := DecodePubkey(SystemProgramID)
+	tokProg, _ := DecodePubkey(TokenProgramID)
+	ataProg, _ := DecodePubkey(AssocTokenID)
+
+	// Instruction 1: CreateAssociatedTokenAccountIdempotent (discriminator = 1)
+	ixCreateATA := Instruction{
+		ProgramID: ataProg,
+		Accounts: []AccountMeta{
+			{Pubkey: payer, IsSigner: true, IsWritable: true},
+			{Pubkey: ata, IsSigner: false, IsWritable: true},
+			{Pubkey: recipient, IsSigner: false, IsWritable: false},
+			{Pubkey: mint, IsSigner: false, IsWritable: false},
+			{Pubkey: sysProg, IsSigner: false, IsWritable: false},
+			{Pubkey: tokProg, IsSigner: false, IsWritable: false},
+		},
+		Data: []byte{1},
+	}
+
+	// Instruction 2: SPL Token MintTo (instruction tag = 7, amount u64 LE)
+	mintData := make([]byte, 9)
+	mintData[0] = 7
+	binary.LittleEndian.PutUint64(mintData[1:], amount)
+	ixMintTo := Instruction{
+		ProgramID: tokProg,
+		Accounts: []AccountMeta{
+			{Pubkey: mint, IsSigner: false, IsWritable: true},
+			{Pubkey: ata, IsSigner: false, IsWritable: true},
+			{Pubkey: payer, IsSigner: true, IsWritable: false},
+		},
+		Data: mintData,
+	}
+
+	// Compile legacy message with canonical account ordering:
+	// [signer+writable, signer+readonly, nonsigner+writable, nonsigner+readonly]
+	type accState struct {
+		pk       [32]byte
+		signer   bool
+		writable bool
+	}
+	accMap := map[[32]byte]*accState{}
+	var order [][32]byte
+	addAcc := func(pk [32]byte, signer, writable bool) {
+		if cur, ok := accMap[pk]; ok {
+			cur.signer = cur.signer || signer
+			cur.writable = cur.writable || writable
+			return
+		}
+		accMap[pk] = &accState{pk: pk, signer: signer, writable: writable}
+		order = append(order, pk)
+	}
+
+	addAcc(payer, true, true)
+	for _, ix := range []Instruction{ixCreateATA, ixMintTo} {
+		for _, m := range ix.Accounts {
+			addAcc(m.Pubkey, m.IsSigner, m.IsWritable)
+		}
+		addAcc(ix.ProgramID, false, false)
+	}
+
+	var sigW, sigRO, nsW, nsRO [][32]byte
+	for _, pk := range order {
+		st := accMap[pk]
+		switch {
+		case st.signer && st.writable:
+			sigW = append(sigW, pk)
+		case st.signer && !st.writable:
+			sigRO = append(sigRO, pk)
+		case !st.signer && st.writable:
+			nsW = append(nsW, pk)
+		default:
+			nsRO = append(nsRO, pk)
+		}
+	}
+
+	accounts := make([][32]byte, 0, len(order))
+	accounts = append(accounts, sigW...)
+	accounts = append(accounts, sigRO...)
+	accounts = append(accounts, nsW...)
+	accounts = append(accounts, nsRO...)
+
+	idxOf := make(map[[32]byte]byte, len(accounts))
+	for i, pk := range accounts {
+		idxOf[pk] = byte(i)
+	}
+
+	var msg bytes.Buffer
+	msg.WriteByte(byte(len(sigW) + len(sigRO))) // numRequiredSignatures
+	msg.WriteByte(byte(len(sigRO)))             // numReadonlySignedAccounts
+	msg.WriteByte(byte(len(nsRO)))              // numReadonlyUnsignedAccounts
+
+	appendCompactU16(&msg, len(accounts))
+	for _, pk := range accounts {
+		msg.Write(pk[:])
+	}
+	msg.Write(recentBlockhash[:])
+
+	ixs := []Instruction{ixCreateATA, ixMintTo}
+	appendCompactU16(&msg, len(ixs))
+	for _, ix := range ixs {
+		msg.WriteByte(idxOf[ix.ProgramID])
+		appendCompactU16(&msg, len(ix.Accounts))
+		for _, m := range ix.Accounts {
+			msg.WriteByte(idxOf[m.Pubkey])
+		}
+		appendCompactU16(&msg, len(ix.Data))
+		msg.Write(ix.Data)
+	}
+
+	msgBytes := msg.Bytes()
+	sig := ed25519.Sign(faucetKey, msgBytes)
+
+	var tx bytes.Buffer
+	appendCompactU16(&tx, 1) // 1 signature
+	tx.Write(sig)
+	tx.Write(msgBytes)
+
+	return base64.StdEncoding.EncodeToString(tx.Bytes()), ata, nil
+}
+
+// ============================================================================
+// Minimal Solana JSON-RPC Client
+// ============================================================================
+
+type Client struct {
+	RPCURL     string
+	HTTPClient *http.Client
+}
+
+func NewClient(rpcURL string) *Client {
+	return &Client{
+		RPCURL:     rpcURL,
+		HTTPClient: &http.Client{},
+	}
+}
+
+type rpcRequest struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      int    `json:"id"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
+}
+
+type rpcResponse struct {
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func (c *Client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	body, err := json.Marshal(rpcRequest{
+		JSONRPC: "2.0",
+		ID:      1,
+		Method:  method,
+		Params:  params,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.RPCURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	var out rpcResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	if out.Error != nil {
+		return nil, fmt.Errorf("rpc %s error %d: %s", method, out.Error.Code, out.Error.Message)
+	}
+	return out.Result, nil
+}
+
+func (c *Client) GetProgramAccountsByDisc(ctx context.Context, programID, accountName string) ([]struct {
+	Pubkey string
+	Data   []byte
+}, error) {
+	disc := AccountDiscriminator(accountName)
+	params := []any{
+		programID,
+		map[string]any{
+			"encoding": "base64",
+			"filters": []any{
+				map[string]any{
+					"memcmp": map[string]any{
+						"offset": 0,
+						"bytes":  Base58Encode(disc[:]),
+					},
+				},
+			},
+		},
+	}
+	res, err := c.call(ctx, "getProgramAccounts", params)
+	if err != nil {
+		return nil, err
+	}
+	var items []struct {
+		Pubkey  string `json:"pubkey"`
+		Account struct {
+			Data []string `json:"data"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(res, &items); err != nil {
+		return nil, err
+	}
+	out := make([]struct {
+		Pubkey string
+		Data   []byte
+	}, 0, len(items))
+	for _, it := range items {
+		if len(it.Account.Data) == 0 {
+			continue
+		}
+		b, err := base64.StdEncoding.DecodeString(it.Account.Data[0])
+		if err != nil {
+			continue
+		}
+		out = append(out, struct {
+			Pubkey string
+			Data   []byte
+		}{Pubkey: it.Pubkey, Data: b})
+	}
+	return out, nil
+}
+
+func (c *Client) GetLatestBlockhash(ctx context.Context) ([32]byte, error) {
+	var bh [32]byte
+	res, err := c.call(ctx, "getLatestBlockhash", []any{map[string]string{"commitment": "confirmed"}})
+	if err != nil {
+		return bh, err
+	}
+	var parsed struct {
+		Value struct {
+			Blockhash string `json:"blockhash"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal(res, &parsed); err != nil {
+		return bh, err
+	}
+	b, err := Base58Decode(parsed.Value.Blockhash)
+	if err != nil || len(b) != 32 {
+		return bh, errors.New("invalid blockhash from RPC")
+	}
+	copy(bh[:], b)
+	return bh, nil
+}
+
+func (c *Client) SendTransaction(ctx context.Context, txBase64 string) (string, error) {
+	res, err := c.call(ctx, "sendTransaction", []any{
+		txBase64,
+		map[string]any{
+			"encoding":            "base64",
+			"preflightCommitment": "confirmed",
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	var sig string
+	if err := json.Unmarshal(res, &sig); err != nil {
+		return "", err
+	}
+	return sig, nil
+}

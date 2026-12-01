@@ -1,0 +1,11 @@
+{
+  "name": "@xigma/math",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "fuzz": "node src/fuzz.ts",
+    "lp-sim": "node src/lp_sim.ts",
+    "test": "node src/fuzz.ts && node src/lp_sim.ts"
+  }
+}

@@ -1,0 +1,38 @@
+# Local planning notes & private hackathon guide
+BUILD.md
+PLAN.md
+DESIGN-v2.md
+
+# Secrets, keypairs, and burner wallets
+*.env
+.env*
+!.env.example
+.dev.vars
+burners/
+keypairs/
+*-keypair.json
+id.json
+
+# Rust / Anchor / Solana
+target/
+test-ledger/
+.anchor/
+**/*.rs.bk
+
+# Node / pnpm / Next.js / vinext / Cloudflare
+node_modules/
+.next/
+dist/
+out/
+.wrangler/
+.cloudflare/
+.vinext/
+*.tsbuildinfo
+
+# Go / Workers WASM build artifacts
+backend/build/
+*.wasm
+
+# Misc
+.DS_Store
+*.log

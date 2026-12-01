@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  wallet TEXT NOT NULL DEFAULT '',
+  market_pubkey TEXT NOT NULL DEFAULT '',
+  q1_what_trade TEXT NOT NULL DEFAULT '',
+  q2_confusing TEXT NOT NULL DEFAULT '',
+  q3_real_money TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
