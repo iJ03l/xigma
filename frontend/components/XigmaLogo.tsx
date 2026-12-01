@@ -15,17 +15,11 @@ export function XigmaLogo({ size = 32 }: { size?: number }) {
         </linearGradient>
       </defs>
       <rect width="40" height="40" rx="12" fill="url(#xigmaTeal)" />
-      {/* Continuous bell curve + X-crossing loop */}
+      {/* Continuous bell curve */}
       <path
         d="M7 28.5C11.2 28.5 13.5 11.5 20 11.5C26.5 11.5 28.8 28.5 33 28.5"
         stroke="white"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      />
-      <path
-        d="M12.5 15.5L27.5 28.5M27.5 15.5L12.5 28.5"
-        stroke="rgba(255,255,255,0.45)"
-        strokeWidth="2"
+        strokeWidth="2.8"
         strokeLinecap="round"
       />
       <circle cx="20" cy="11.5" r="2.75" fill="white" />
