@@ -1,16 +1,17 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
-use pyth_solana_receiver_sdk::price_update::{PriceUpdateV2, VerificationLevel};
 
 pub mod errors;
 pub mod math;
+pub mod pyth;
 pub mod state;
 
 use errors::XigmaError;
 use math::*;
+use pyth::parse_full_price_update_v2;
 use state::*;
 
-declare_id!("Xigma11111111111111111111111111111111111111");
+declare_id!("EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H");
 
 /// Trading closes 5 minutes (300 seconds) before expiry.
 pub const TRADING_CUTOFF_SECS: i64 = 300;
@@ -300,13 +301,7 @@ pub mod xigma {
         require!(market.status == MarketStatus::Active, XigmaError::MarketAlreadyResolved);
         require!(now >= market.expiry, XigmaError::MarketNotExpired);
 
-        let price_update = &ctx.accounts.price_update;
-        require!(
-            matches!(price_update.verification_level, VerificationLevel::Full),
-            XigmaError::PythVerificationNotFull
-        );
-
-        let msg = &price_update.price_message;
+        let msg = parse_full_price_update_v2(&ctx.accounts.price_update)?;
         require!(msg.feed_id == market.pyth_feed_id, XigmaError::PythFeedMismatch);
         require!(
             msg.publish_time >= market.expiry
@@ -326,7 +321,8 @@ pub mod xigma {
         // Convert Pyth (price * 10^exponent) -> I80F48 ln(price) and micro-USD display price
         let (final_x, final_price_e6) = pyth_price_to_log_and_e6(msg.price, msg.exponent)?;
 
-        accrue_market_internal(market, market.expiry)?;
+        let expiry = market.expiry;
+        accrue_market_internal(market, expiry)?;
         market.status = MarketStatus::Resolved;
         market.resolved_at = now;
         market.final_x = final_x;
@@ -358,7 +354,8 @@ pub mod xigma {
             }
         };
 
-        accrue_market_internal(market, market.expiry)?;
+        let expiry = market.expiry;
+        accrue_market_internal(market, expiry)?;
         market.status = MarketStatus::Resolved;
         market.resolved_at = now;
         market.final_x = final_x;
@@ -506,8 +503,8 @@ fn accrue_market_internal(market: &mut Market, now: i64) -> Result<()> {
 fn pyth_price_to_log_and_e6(price: i64, exponent: i32) -> Result<(i128, u64)> {
     require!(price > 0, XigmaError::PythPriceNonPositive);
     let ln_p = ln_fp(from_u64(price as u64))?;
-    // ln(10) in I80F48 = 648_119_587_625_845
-    const LN_10: i128 = 648_119_587_625_845;
+    // ln(10) in I80F48 = 648_120_085_424_803
+    const LN_10: i128 = 648_120_085_424_803;
     let final_x = ln_p
         .checked_add((exponent as i128) * LN_10)
         .ok_or(XigmaError::MathOverflow)?;
@@ -628,7 +625,8 @@ pub struct WithdrawReleased<'info> {
 pub struct Resolve<'info> {
     #[account(mut)]
     pub market: Account<'info, Market>,
-    pub price_update: Account<'info, PriceUpdateV2>,
+    /// CHECK: Verified in `parse_full_price_update_v2` (Pyth Receiver owner, PriceUpdateV2 discriminator, Full verification level)
+    pub price_update: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]

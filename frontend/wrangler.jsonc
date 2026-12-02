@@ -16,7 +16,7 @@
   ],
   "vars": {
     "NEXT_PUBLIC_CLUSTER": "devnet",
-    "NEXT_PUBLIC_PROGRAM_ID": "Xigma11111111111111111111111111111111111111",
+    "NEXT_PUBLIC_PROGRAM_ID": "EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H",
     "NEXT_PUBLIC_SOLANA_RPC": "https://api.devnet.solana.com"
   }
 }

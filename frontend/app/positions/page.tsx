@@ -1,13 +1,31 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "../../components/WalletContext";
-import { formatPrice, formatUsd, type PositionDTO } from "../../lib/amm";
+import { formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
+import { buildClaimTx, getConnection } from "../../lib/tx";
 
 export default function PositionsPage() {
-  const { address } = useWallet();
+  const { address, signTransaction } = useWallet();
   const [positions, setPositions] = useState<PositionDTO[]>([]);
+  const [marketsMap, setMarketsMap] = useState<Record<string, MarketDTO>>({});
   const [loading, setLoading] = useState(false);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/markets")
+      .then((r) => r.json())
+      .then((d: { markets?: MarketDTO[] }) => {
+        const map: Record<string, MarketDTO> = {};
+        for (const m of d.markets ?? []) map[m.pubkey] = m;
+        setMarketsMap(map);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!address) {
@@ -22,6 +40,31 @@ export default function PositionsPage() {
       .finally(() => setLoading(false));
   }, [address]);
 
+  const handleClaim = async (pos: PositionDTO) => {
+    const market = marketsMap[pos.market];
+    if (!address || !market) return;
+    setClaimingId(pos.pubkey);
+    setMsg(null);
+    setErr(null);
+    try {
+      const tx = await buildClaimTx({
+        owner: new PublicKey(address),
+        market,
+        position: pos,
+      });
+      const signed = await signTransaction(tx);
+      const sig = await getConnection().sendRawTransaction(signed.serialize());
+      setMsg(`Claimed position #${pos.index}! Tx: ${sig}`);
+      setPositions((prev) =>
+        prev.map((p) => (p.pubkey === pos.pubkey ? { ...p, claimed: true } : p))
+      );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Claim failed");
+    } finally {
+      setClaimingId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -30,6 +73,17 @@ export default function PositionsPage() {
           Open and claimed curve trades for your connected devnet wallet.
         </p>
       </div>
+
+      {msg && (
+        <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 break-all">
+          {msg}
+        </div>
+      )}
+      {err && (
+        <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 break-all">
+          {err}
+        </div>
+      )}
 
       {!address ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
@@ -43,41 +97,64 @@ export default function PositionsPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {positions.map((p) => (
-            <div key={p.pubkey} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800">
-                  {p.kind.toUpperCase()} #{p.index}
-                </span>
-                <span className="text-xs font-medium text-slate-500">
-                  {p.claimed ? "Claimed" : "Open"}
-                </span>
-              </div>
-              <div className="text-xs font-mono text-slate-500 truncate">Market: {p.market}</div>
-              <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-slate-100">
-                <div>
-                  <div className="text-slate-500">From Curve</div>
-                  <div className="font-mono font-semibold text-slate-900">
-                    {formatPrice(p.fromMu)} (±{(p.fromSigma * 100).toFixed(1)}%)
+          {positions.map((p) => {
+            const market = marketsMap[p.market];
+            const scaleMode = market?.scaleMode ?? "log";
+            const unit = market?.unit ?? "USD";
+            const canClaim = !p.claimed && p.kind === "trader" && market?.status === "resolved";
+            return (
+              <div
+                key={p.pubkey}
+                className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800">
+                    {p.kind.toUpperCase()} #{p.index}
+                  </span>
+                  <span className="text-xs font-medium text-slate-500">
+                    {p.claimed ? "Claimed" : market?.status === "resolved" ? "Ready to Claim" : "Open"}
+                  </span>
+                </div>
+                <Link
+                  href={`/market/${p.market}`}
+                  className="block text-xs font-mono text-teal-700 hover:underline truncate"
+                >
+                  Market: {p.market}
+                </Link>
+                <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-slate-100">
+                  <div>
+                    <div className="text-slate-500">From Curve</div>
+                    <div className="font-mono font-semibold text-slate-900">
+                      {formatOutcome(p.fromMu, scaleMode, unit)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">To Curve</div>
+                    <div className="font-mono font-semibold text-teal-700">
+                      {formatOutcome(p.toMu, scaleMode, unit)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Collateral Locked</div>
+                    <div className="font-mono text-slate-900">${formatUsd(p.collateral)}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Fee Paid</div>
+                    <div className="font-mono text-slate-700">${formatUsd(p.feePaid)}</div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-slate-500">To Curve</div>
-                  <div className="font-mono font-semibold text-teal-700">
-                    {formatPrice(p.toMu)} (±{(p.toSigma * 100).toFixed(1)}%)
-                  </div>
-                </div>
-                <div>
-                  <div className="text-slate-500">Collateral Locked</div>
-                  <div className="font-mono text-slate-900">${formatUsd(p.collateral)}</div>
-                </div>
-                <div>
-                  <div className="text-slate-500">Fee Paid</div>
-                  <div className="font-mono text-slate-700">${formatUsd(p.feePaid)}</div>
-                </div>
+                {canClaim && (
+                  <button
+                    disabled={claimingId === p.pubkey}
+                    onClick={() => void handleClaim(p)}
+                    className="w-full py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {claimingId === p.pubkey ? "Claiming..." : "Claim Payout"}
+                  </button>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

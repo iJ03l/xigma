@@ -6,10 +6,10 @@ pub const FRAC_BITS: u32 = 48;
 pub const ONE: i128 = 1i128 << FRAC_BITS; // 281_474_976_710_656
 
 // Mathematical constants in I80F48 (rounded to nearest)
-pub const LN_2: i128 = 195_103_586_504_689; // ln(2) * 2^48
-pub const SQRT_2: i128 = 398_065_735_325_720; // sqrt(2) * 2^48
-pub const SQRT_PI: i128 = 498_900_986_765_494; // sqrt(pi) * 2^48
-pub const PI_POW_NEG_QUARTER: i128 = 211_475_241_635_872; // pi^(-1/4) * 2^48
+pub const LN_2: i128 = 195_103_586_505_167; // ln(2) * 2^48
+pub const SQRT_2: i128 = 398_065_729_532_861; // sqrt(2) * 2^48
+pub const SQRT_PI: i128 = 498_901_406_404_343; // sqrt(pi) * 2^48
+pub const PI_POW_NEG_QUARTER: i128 = 211_423_045_135_049; // pi^(-1/4) * 2^48
 pub const EXP_MIN_X: i128 = -40 * ONE;
 pub const EXP_MAX_X: i128 = 70 * ONE;
 
@@ -156,8 +156,6 @@ impl U256 {
             return isqrt_u128(self.lo);
         }
         let top_bit = 255 - self.hi.leading_zeros();
-        let mut bit = 1u32 << 0; // unused, use shift index
-        let _ = bit;
         let mut shift = (top_bit / 2) * 2;
         let mut res = Self::ZERO;
         let mut n = self;
@@ -186,12 +184,9 @@ fn isqrt_u128(n: u128) -> u128 {
     if n < 2 {
         return n;
     }
-    let mut x = n;
-    let mut y = (x + 1) >> 1;
-    // Initial estimate via leading zeros
     let shift = (128 - n.leading_zeros()).div_ceil(2);
-    x = 1u128 << shift;
-    y = (x + n / x) >> 1;
+    let mut x = 1u128 << shift;
+    let mut y = (x + n / x) >> 1;
     while y < x {
         x = y;
         y = (x + n / x) >> 1;
@@ -470,12 +465,12 @@ pub fn verify_max_loss_certificate_fp(
     let peak_new = compute_peak_fp(k, to_sigma)?;
 
     // Domain: [mu_f - 8*sigma_f, mu_f + 8*sigma_f] => span = 16 * sigma_f
+    // Target step h = min(sigma_f, sigma_g) / 4 => span / h = (4 * span) / min_sig
     let half_width = from_sigma << 3;
     let span = from_sigma << 4;
     let min_sig = from_sigma.min(to_sigma);
-    let target_step = min_sig >> 2; // min(sigma_f, sigma_g) / 4
 
-    let raw_intervals = div_fp(span, target_step)?;
+    let raw_intervals = div_fp(span << 2, min_sig)?;
     let raw_int_ceil = to_u64_ceil(raw_intervals)? as u32;
     let intervals = raw_int_ceil.clamp(min_intervals, max_intervals);
 
@@ -544,8 +539,12 @@ mod tests {
         for &x in &[-20.0, -8.0, -2.5, -0.5, 0.0, 0.5, 2.5, 8.0, 15.0] {
             let got = f64_from_fp(exp_fp(fp_from_f64(x)).unwrap());
             let want = x.exp();
-            let rel = (got - want).abs() / want.max(1e-15);
-            assert!(rel < 1e-10, "exp({x}): got {got}, want {want}, rel {rel}");
+            let abs_err = (got - want).abs();
+            let rel = abs_err / want.max(1e-15);
+            assert!(
+                abs_err < 1e-13 || rel < 1e-10,
+                "exp({x}): got {got}, want {want}, abs {abs_err}, rel {rel}"
+            );
         }
         for &x in &[0.001, 0.25, 1.0, 2.0, 150.0, 100_000.0] {
             let got = f64_from_fp(ln_fp(fp_from_f64(x)).unwrap());

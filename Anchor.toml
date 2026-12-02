@@ -6,17 +6,17 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-xigma = "Xigma11111111111111111111111111111111111111"
+xigma = "EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H"
 
 [programs.localnet]
-xigma = "Xigma11111111111111111111111111111111111111"
+xigma = "EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H"
 
 [registry]
 url = "https://api.apr.dev"
 
 [provider]
 cluster = "devnet"
-wallet = "~/.config/solana/id.json"
+wallet = "~/.config/solana/xigma-deployer.json"
 
 [scripts]
 test = "pnpm --dir math test"

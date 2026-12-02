@@ -222,7 +222,7 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
     try {
       const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC ?? "https://api.devnet.solana.com";
       const programId = new PublicKey(
-        process.env.NEXT_PUBLIC_PROGRAM_ID ?? "Xigma11111111111111111111111111111111111111"
+        process.env.NEXT_PUBLIC_PROGRAM_ID ?? "EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H"
       );
       const connection = new Connection(rpcUrl, "confirmed");
       const trader = new PublicKey(address);
