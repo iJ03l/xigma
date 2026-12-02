@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowRight, CheckCircle2, Layers, Wallet } from "lucide-react";
 import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "../../components/WalletContext";
-import { enrichMarket, formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
+import { enrichMarket, evalCurve, formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
 import { buildClaimTx, getConnection } from "../../lib/tx";
 
 export default function PositionsPage() {
@@ -176,17 +176,29 @@ export default function PositionsPage() {
               const market = marketsMap[p.market];
               const scaleMode = market?.scaleMode ?? "log";
               const unit = market?.unit ?? "USD";
-              const canClaim = !p.claimed && p.kind === "trader" && market?.status === "resolved";
-              const statusLabel = p.claimed
-                ? "Claimed"
-                : market?.status === "resolved"
-                  ? "Ready to Claim"
-                  : "Open";
-              const statusStyle = p.claimed
-                ? "bg-slate-100 text-slate-600"
-                : market?.status === "resolved"
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  : "bg-teal-50 text-teal-800 border border-teal-100";
+              const isResolved = market?.status === "resolved";
+              const diffMicro = isResolved
+                ? evalCurve(market.finalX, p.toMu, p.toSigma, p.k) -
+                  evalCurve(market.finalX, p.fromMu, p.fromSigma, p.k)
+                : 0;
+              const payoutMicro = isResolved ? Math.max(0, p.collateral + diffMicro) : 0;
+              const netMicro = isResolved ? payoutMicro - p.collateral - p.feePaid : 0;
+              const isWin = isResolved && netMicro > 0;
+              const isLoss = isResolved && netMicro <= 0;
+              const canClaim = !p.claimed && p.kind === "trader" && isResolved && payoutMicro >= 10_000;
+
+              let statusLabel = "Open";
+              let statusStyle = "bg-teal-50 text-teal-800 border border-teal-100";
+              if (isResolved) {
+                const pnlText = `${netMicro >= 0 ? "+" : "-"}$${formatUsd(Math.abs(netMicro))}`;
+                if (isWin) {
+                  statusLabel = p.claimed ? `Won ${pnlText} · Claimed` : `Won ${pnlText}`;
+                  statusStyle = "bg-emerald-50 text-emerald-700 border border-emerald-200";
+                } else {
+                  statusLabel = p.claimed ? `Lost ${pnlText}` : `Lost ${pnlText}`;
+                  statusStyle = "bg-rose-50 text-rose-700 border border-rose-200";
+                }
+              }
 
               return (
                 <div
@@ -214,7 +226,7 @@ export default function PositionsPage() {
                       </span>
                       <span>·</span>
                       <span>{p.kind === "lp" ? "Liquidity" : `Forecast #${p.index}`}</span>
-                      {market?.status === "resolved" && (
+                      {isResolved && (
                         <>
                           <span>·</span>
                           <span>
@@ -231,19 +243,33 @@ export default function PositionsPage() {
                   <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
                     <div className="text-left sm:text-right">
                       <div className="text-sm font-mono font-semibold text-slate-900">
-                        ${formatUsd(p.collateral)}
+                        {isResolved ? (
+                          <span className={isWin ? "text-emerald-700" : isLoss ? "text-rose-700" : "text-slate-900"}>
+                            Payout ${formatUsd(payoutMicro)}
+                          </span>
+                        ) : (
+                          `$${formatUsd(p.collateral)}`
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        Fee ${formatUsd(p.feePaid)}
+                        Staked ${formatUsd(p.collateral)} · Fee ${formatUsd(p.feePaid)}
                       </div>
                     </div>
                     {canClaim && (
                       <button
                         disabled={claimingId === p.pubkey}
                         onClick={() => void handleClaim(p)}
-                        className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 text-white text-xs font-semibold cursor-pointer transition-colors"
+                        className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors disabled:bg-slate-200 ${
+                          isWin
+                            ? "bg-teal-600 hover:bg-teal-700 text-white"
+                            : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        }`}
                       >
-                        {claimingId === p.pubkey ? "Claiming..." : "Claim Payout"}
+                        {claimingId === p.pubkey
+                          ? "Claiming..."
+                          : isWin
+                            ? `Claim $${formatUsd(payoutMicro)}`
+                            : `Claim $${formatUsd(payoutMicro)} left`}
                       </button>
                     )}
                   </div>
