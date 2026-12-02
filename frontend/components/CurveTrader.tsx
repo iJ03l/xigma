@@ -638,6 +638,42 @@ export function CurveTrader({
             )}
           </div>
 
+          {/* Plain-English Outcome Explainer */}
+          <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-4 space-y-2 text-xs text-slate-600">
+            <div className="font-semibold text-slate-900">How Your Bet Pays Out</div>
+            {hasMoved ? (
+              <ul className="space-y-1.5 leading-relaxed">
+                <li>
+                  <span className="font-semibold text-emerald-700">Spot on:</span> If it finishes near{" "}
+                  <strong className="font-mono text-slate-900">
+                    {formatOutcome(curveStats.bestX, scaleMode, unit)}
+                  </strong>
+                  , you get up to{" "}
+                  <strong className="font-mono text-emerald-700">${formatUsd(maxPayoutMicro)}</strong> back (
+                  <strong className="font-mono text-emerald-700">+${formatUsd(maxProfitMicro)}</strong> profit).
+                </li>
+                <li>
+                  <span className="font-semibold text-teal-700">Close, not exact:</span> Unlike Yes/No bets where
+                  being slightly off loses 100%, you get a{" "}
+                  <strong className="text-slate-900">partial refund</strong> based on how close you land.
+                </li>
+                <li>
+                  <span className="font-semibold text-rose-700">Way off:</span> Even if it lands near{" "}
+                  <strong className="font-mono text-slate-900">
+                    {formatOutcome(curveStats.worstX, scaleMode, unit)}
+                  </strong>
+                  , your max loss is capped at{" "}
+                  <strong className="font-mono text-slate-900">${formatUsd(stakeMicro)}</strong>.
+                </li>
+              </ul>
+            ) : (
+              <p className="leading-relaxed">
+                Pick a direction and dollar amount (or drag the curve) to see your exact win zone, partial-refund
+                cushion, and capped max loss.
+              </p>
+            )}
+          </div>
+
           {/* Range Checker */}
           <div className="bg-teal-50/50 border border-teal-100 rounded-xl p-4 space-y-2.5">
             <div className="text-xs font-semibold text-teal-900">Chance of Landing Between</div>

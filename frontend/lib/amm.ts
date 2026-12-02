@@ -179,7 +179,7 @@ export function computeCurveGainLoss(
   toMu: number,
   toSigma: number,
   k: number
-): { maxProfitMicro: number; maxLossMicro: number; bestX: number } {
+): { maxProfitMicro: number; maxLossMicro: number; bestX: number; worstX: number } {
   const maxSig = Math.max(fromSigma, toSigma);
   const lo = Math.min(fromMu, toMu) - 5 * maxSig;
   const hi = Math.max(fromMu, toMu) + 5 * maxSig;
@@ -189,6 +189,7 @@ export function computeCurveGainLoss(
   let maxProfit = 0;
   let maxLoss = 0;
   let bestX = toMu;
+  let worstX = fromMu;
 
   const check = (x: number) => {
     const diff = evalCurve(x, toMu, toSigma, k) - evalCurve(x, fromMu, fromSigma, k);
@@ -198,6 +199,7 @@ export function computeCurveGainLoss(
     }
     if (-diff > maxLoss) {
       maxLoss = -diff;
+      worstX = x;
     }
   };
 
@@ -207,7 +209,7 @@ export function computeCurveGainLoss(
   check(toMu);
   check(fromMu);
 
-  return { maxProfitMicro: maxProfit, maxLossMicro: maxLoss, bestX };
+  return { maxProfitMicro: maxProfit, maxLossMicro: maxLoss, bestX, worstX };
 }
 
 const MARKET_META_BY_ID: Record<number, { label: string; unit: string }> = {
