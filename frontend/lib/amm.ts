@@ -179,7 +179,15 @@ export function computeCurveGainLoss(
   toMu: number,
   toSigma: number,
   k: number
-): { maxProfitMicro: number; maxLossMicro: number; bestX: number; worstX: number } {
+): {
+  maxProfitMicro: number;
+  maxLossMicro: number;
+  bestX: number;
+  worstX: number;
+  winKind: "above" | "below" | "between" | "outside";
+  winLowX: number;
+  winHighX: number;
+} {
   const maxSig = Math.max(fromSigma, toSigma);
   const lo = Math.min(fromMu, toMu) - 5 * maxSig;
   const hi = Math.max(fromMu, toMu) + 5 * maxSig;
@@ -190,6 +198,10 @@ export function computeCurveGainLoss(
   let maxLoss = 0;
   let bestX = toMu;
   let worstX = fromMu;
+  const crossings: number[] = [];
+
+  let prevX = lo;
+  let prevDiff = evalCurve(lo, toMu, toSigma, k) - evalCurve(lo, fromMu, fromSigma, k);
 
   const check = (x: number) => {
     const diff = evalCurve(x, toMu, toSigma, k) - evalCurve(x, fromMu, fromSigma, k);
@@ -201,15 +213,39 @@ export function computeCurveGainLoss(
       maxLoss = -diff;
       worstX = x;
     }
+    return diff;
   };
 
-  for (let i = 0; i <= N; i++) {
-    check(lo + i * dx);
+  check(lo);
+  for (let i = 1; i <= N; i++) {
+    const x = lo + i * dx;
+    const diff = check(x);
+    if ((prevDiff <= 0 && diff > 0) || (prevDiff >= 0 && diff < 0)) {
+      const denom = diff - prevDiff;
+      const t = Math.abs(denom) > 1e-12 ? -prevDiff / denom : 0.5;
+      crossings.push(prevX + t * (x - prevX));
+    }
+    prevX = x;
+    prevDiff = diff;
   }
   check(toMu);
   check(fromMu);
 
-  return { maxProfitMicro: maxProfit, maxLossMicro: maxLoss, bestX, worstX };
+  let winKind: "above" | "below" | "between" | "outside" = toMu >= fromMu ? "above" : "below";
+  let winLowX = fromMu;
+  let winHighX = fromMu;
+
+  if (crossings.length === 1) {
+    winLowX = crossings[0];
+    winHighX = crossings[0];
+    winKind = bestX >= crossings[0] ? "above" : "below";
+  } else if (crossings.length >= 2) {
+    winLowX = crossings[0];
+    winHighX = crossings[crossings.length - 1];
+    winKind = bestX > winLowX && bestX < winHighX ? "between" : "outside";
+  }
+
+  return { maxProfitMicro: maxProfit, maxLossMicro: maxLoss, bestX, worstX, winKind, winLowX, winHighX };
 }
 
 const MARKET_META_BY_ID: Record<number, { label: string; unit: string }> = {

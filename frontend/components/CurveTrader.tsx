@@ -513,40 +513,57 @@ export function CurveTrader({
           {hasMoved ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/70 p-3.5 space-y-1">
-                <div className="font-semibold text-emerald-800">Spot On</div>
+                <div className="font-semibold text-emerald-800">Profit Zone</div>
                 <p className="text-slate-600 leading-relaxed">
-                  Lands near{" "}
+                  You profit if it finishes{" "}
+                  <strong className="font-mono text-slate-900">
+                    {curveStats.winKind === "above"
+                      ? `above ${formatOutcome(curveStats.winLowX, scaleMode, unit)}`
+                      : curveStats.winKind === "below"
+                        ? `below ${formatOutcome(curveStats.winLowX, scaleMode, unit)}`
+                        : curveStats.winKind === "between"
+                          ? `${formatOutcome(curveStats.winLowX, scaleMode, unit)} to ${formatOutcome(curveStats.winHighX, scaleMode, unit)}`
+                          : `outside ${formatOutcome(curveStats.winLowX, scaleMode, unit)} to ${formatOutcome(curveStats.winHighX, scaleMode, unit)}`}
+                  </strong>
+                  . Max payout{" "}
+                  <strong className="font-mono text-emerald-700">${formatUsd(maxPayoutMicro)}</strong> (
+                  <strong className="font-mono text-emerald-700">+${formatUsd(maxProfitMicro)}</strong>) at{" "}
                   <strong className="font-mono text-slate-900">
                     {formatOutcome(curveStats.bestX, scaleMode, unit)}
                   </strong>
-                  : you get up to{" "}
-                  <strong className="font-mono text-emerald-700">${formatUsd(maxPayoutMicro)}</strong> back (
-                  <strong className="font-mono text-emerald-700">+${formatUsd(maxProfitMicro)}</strong> profit).
+                  .
                 </p>
               </div>
               <div className="rounded-xl bg-teal-50/60 border border-teal-200/70 p-3.5 space-y-1">
-                <div className="font-semibold text-teal-800">Close, Not Exact</div>
+                <div className="font-semibold text-teal-800">Break-Even & Partial Refund</div>
                 <p className="text-slate-600 leading-relaxed">
-                  Unlike Yes/No bets where being slightly off loses 100%, you get a{" "}
-                  <strong className="text-slate-900">partial refund</strong> based on how close you land.
+                  Break-even is at{" "}
+                  <strong className="font-mono text-slate-900">
+                    {curveStats.winKind === "between" || curveStats.winKind === "outside"
+                      ? `${formatOutcome(curveStats.winLowX, scaleMode, unit)} & ${formatOutcome(curveStats.winHighX, scaleMode, unit)}`
+                      : formatOutcome(curveStats.winLowX, scaleMode, unit)}
+                  </strong>
+                  . Past that line, your refund tapers down smoothly from{" "}
+                  <strong className="font-mono text-slate-900">${formatUsd(stakeMicro)}</strong> instead of dropping
+                  straight to $0.
                 </p>
               </div>
               <div className="rounded-xl bg-rose-50/60 border border-rose-200/70 p-3.5 space-y-1">
-                <div className="font-semibold text-rose-800">Way Off</div>
+                <div className="font-semibold text-rose-800">Max Loss Capped</div>
                 <p className="text-slate-600 leading-relaxed">
-                  Even near{" "}
+                  Worst case is at{" "}
                   <strong className="font-mono text-slate-900">
                     {formatOutcome(curveStats.worstX, scaleMode, unit)}
                   </strong>
-                  , your max loss is strictly capped at{" "}
+                  , where payout hits $0.00. Your loss is strictly capped at{" "}
                   <strong className="font-mono text-slate-900">${formatUsd(stakeMicro)}</strong>.
                 </p>
               </div>
             </div>
           ) : (
             <p className="text-xs text-slate-500 leading-relaxed">
-              Pick a direction and dollar amount (or drag the curve) to see your exact win zone, partial-refund
-              cushion, and capped max loss.
+              Pick a direction and dollar amount (or drag the curve) to see your exact profit zone, break-even price,
+              and capped max loss.
             </p>
           )}
         </div>
