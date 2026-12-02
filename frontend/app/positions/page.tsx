@@ -166,65 +166,91 @@ export default function PositionsPage() {
           </Link>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {positions.map((p) => {
-            const market = marketsMap[p.market];
-            const scaleMode = market?.scaleMode ?? "log";
-            const unit = market?.unit ?? "USD";
-            const canClaim = !p.claimed && p.kind === "trader" && market?.status === "resolved";
-            return (
-              <div
-                key={p.pubkey}
-                className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800">
-                    {p.kind === "lp" ? "Liquidity" : `Forecast #${p.index}`}
-                  </span>
-                  <span className="text-xs font-medium text-slate-500">
-                    {p.claimed ? "Claimed" : market?.status === "resolved" ? "Ready to Claim" : "Open"}
-                  </span>
-                </div>
-                <Link
-                  href={`/market/${p.market}`}
-                  className="block text-sm font-semibold text-slate-900 hover:text-teal-700 truncate"
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">Trade History</h2>
+            <span className="text-xs text-slate-500">{positions.length} total</span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {[...positions].reverse().map((p) => {
+              const market = marketsMap[p.market];
+              const scaleMode = market?.scaleMode ?? "log";
+              const unit = market?.unit ?? "USD";
+              const canClaim = !p.claimed && p.kind === "trader" && market?.status === "resolved";
+              const statusLabel = p.claimed
+                ? "Claimed"
+                : market?.status === "resolved"
+                  ? "Ready to Claim"
+                  : "Open";
+              const statusStyle = p.claimed
+                ? "bg-slate-100 text-slate-600"
+                : market?.status === "resolved"
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-teal-50 text-teal-800 border border-teal-100";
+
+              return (
+                <div
+                  key={p.pubkey}
+                  className="px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
                 >
-                  {market?.label ?? `Market #${market?.marketId ?? ""}`}
-                </Link>
-                <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-slate-100">
-                  <div>
-                    <div className="text-slate-500">Before</div>
-                    <div className="font-mono font-semibold text-slate-900">
-                      {formatOutcome(p.fromMu, scaleMode, unit)}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Link
+                        href={`/market/${p.market}`}
+                        className="text-sm font-semibold text-slate-900 hover:text-teal-700 truncate"
+                      >
+                        {market?.label ?? `Market #${market?.marketId ?? ""}`}
+                      </Link>
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusStyle}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                      <span>
+                        {formatOutcome(p.fromMu, scaleMode, unit)} →{" "}
+                        <strong className="font-mono text-teal-700">
+                          {formatOutcome(p.toMu, scaleMode, unit)}
+                        </strong>
+                      </span>
+                      <span>·</span>
+                      <span>{p.kind === "lp" ? "Liquidity" : `Forecast #${p.index}`}</span>
+                      {market?.status === "resolved" && (
+                        <>
+                          <span>·</span>
+                          <span>
+                            Final:{" "}
+                            <strong className="font-mono text-slate-700">
+                              {formatOutcome(market.finalX, scaleMode, unit)}
+                            </strong>
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <div>
-                    <div className="text-slate-500">Your Forecast</div>
-                    <div className="font-mono font-semibold text-teal-700">
-                      {formatOutcome(p.toMu, scaleMode, unit)}
+
+                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                    <div className="text-left sm:text-right">
+                      <div className="text-sm font-mono font-semibold text-slate-900">
+                        ${formatUsd(p.collateral)}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Fee ${formatUsd(p.feePaid)}
+                      </div>
                     </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Amount Staked</div>
-                    <div className="font-mono text-slate-900">${formatUsd(p.collateral)}</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Fee</div>
-                    <div className="font-mono text-slate-700">${formatUsd(p.feePaid)}</div>
+                    {canClaim && (
+                      <button
+                        disabled={claimingId === p.pubkey}
+                        onClick={() => void handleClaim(p)}
+                        className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 text-white text-xs font-semibold cursor-pointer transition-colors"
+                      >
+                        {claimingId === p.pubkey ? "Claiming..." : "Claim Payout"}
+                      </button>
+                    )}
                   </div>
                 </div>
-                {canClaim && (
-                  <button
-                    disabled={claimingId === p.pubkey}
-                    onClick={() => void handleClaim(p)}
-                    className="w-full py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    {claimingId === p.pubkey ? "Claiming..." : "Claim Payout"}
-                  </button>
-                )}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
