@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/iJ03l/xigma/backend/internal/amm"
@@ -69,12 +70,20 @@ type FeedbackItem struct {
 	CreatedAt    int64  `json:"createdAt"`
 }
 
+type cachedMarkets struct {
+	data      []EnrichedMarket
+	expiresAt time.Time
+}
+
 type Server struct {
-	cfg      Config
-	sol      *solana.Client
-	http     *http.Client
-	feedback FeedbackStore
-	markets  MarketStore
+	cfg          Config
+	sol          *solana.Client
+	http         *http.Client
+	feedback     FeedbackStore
+	markets      MarketStore
+	cacheMu      sync.RWMutex
+	marketsCache map[bool]cachedMarkets
+	pdaCache     map[string]string
 }
 
 func NewServer(cfg Config, feedback FeedbackStore) *Server {
@@ -94,11 +103,13 @@ func NewServer(cfg Config, feedback FeedbackStore) *Server {
 	solClient := solana.NewClient(cfg.SolanaRPCURL)
 	solClient.HTTPClient = hc
 	return &Server{
-		cfg:      cfg,
-		sol:      solClient,
-		http:     hc,
-		feedback: feedback,
-		markets:  cfg.MarketStore,
+		cfg:          cfg,
+		sol:          solClient,
+		http:         hc,
+		feedback:     feedback,
+		markets:      cfg.MarketStore,
+		marketsCache: map[bool]cachedMarkets{},
+		pdaCache:     map[string]string{},
 	}
 }
 
@@ -179,27 +190,51 @@ type EnrichedMarket struct {
 	ResolveTx      string   `json:"resolveTx,omitempty"`
 }
 
-func (s *Server) fetchMarkets(ctx context.Context) ([]*solana.MarketAccount, error) {
-	// If D1 has registered Polymarket markets, fetch those exact pubkeys first!
+func (s *Server) getCachedPositionPDA(progID, mPk [32]byte, marketStr string, idx uint64) (string, error) {
+	key := fmt.Sprintf("%s:%d", marketStr, idx)
+	s.cacheMu.RLock()
+	if pk, ok := s.pdaCache[key]; ok {
+		s.cacheMu.RUnlock()
+		return pk, nil
+	}
+	s.cacheMu.RUnlock()
+
+	pda, err := solana.DerivePositionPDA(progID, mPk, idx)
+	if err != nil {
+		return "", err
+	}
+	pk := solana.Base58Encode(pda[:])
+	s.cacheMu.Lock()
+	s.pdaCache[key] = pk
+	s.cacheMu.Unlock()
+	return pk, nil
+}
+
+func (s *Server) fetchEnrichedMarkets(ctx context.Context, includeSettled bool) ([]EnrichedMarket, error) {
+	s.cacheMu.RLock()
+	if entry, ok := s.marketsCache[includeSettled]; ok && time.Now().Before(entry.expiresAt) {
+		s.cacheMu.RUnlock()
+		return entry.data, nil
+	}
+	s.cacheMu.RUnlock()
+
+	var metas []MarketMeta
+	metaMap := map[string]MarketMeta{}
 	if s.markets != nil {
-		if metas, err := s.markets.List(ctx); err == nil && len(metas) > 0 {
-			pks := make([]string, 0, len(metas))
-			for _, mt := range metas {
-				pks = append(pks, mt.MarketPubkey)
-			}
-			accs, aErr := s.sol.GetMultipleAccounts(ctx, pks)
-			if aErr == nil && len(accs) > 0 {
-				out := make([]*solana.MarketAccount, 0, len(accs))
-				for _, a := range accs {
-					if m, decErr := solana.DecodeMarketAccount(a.Pubkey, a.Data); decErr == nil {
-						out = append(out, m)
-					}
-				}
-				if len(out) > 0 {
-					return out, nil
-				}
+		if list, err := s.markets.List(ctx); err == nil {
+			metas = list
+			for _, mt := range list {
+				metaMap[mt.MarketPubkey] = mt
 			}
 		}
+	}
+
+	pks := make([]string, 0, len(metas))
+	for _, mt := range metas {
+		if !includeSettled && mt.MarketKind == "5min" && mt.ResolveTx != "" {
+			continue
+		}
+		pks = append(pks, mt.MarketPubkey)
 	}
 
 	var accs []struct {
@@ -207,83 +242,21 @@ func (s *Server) fetchMarkets(ctx context.Context) ([]*solana.MarketAccount, err
 		Data   []byte
 	}
 	var err error
-	if !strings.Contains(s.cfg.SolanaRPCURL, "alchemy.com") {
-		accs, err = s.sol.GetProgramAccountsByDisc(ctx, s.cfg.ProgramID, "Market")
+	if len(pks) > 0 {
+		accs, err = s.sol.GetMultipleAccounts(ctx, pks)
 	} else {
-		err = fmt.Errorf("use pda lookup")
+		accs, err = s.sol.GetProgramAccountsByDisc(ctx, s.cfg.ProgramID, "Market")
 	}
 	if err != nil {
-		progID, pErr := solana.DecodePubkey(s.cfg.ProgramID)
-		authID, aErr := solana.DecodePubkey(defaultMarketAuthority)
-		if pErr != nil || aErr != nil {
-			return nil, err
-		}
-		seen := map[string]bool{}
-		pubkeys := make([]string, 0, 32)
-		for _, pk := range knownDevnetMarkets {
-			if !seen[pk] {
-				seen[pk] = true
-				pubkeys = append(pubkeys, pk)
-			}
-		}
-		// Scan Polymarket-seeded IDs (101..120) and legacy IDs (1..10)
-		for id := uint64(101); id <= 120; id++ {
-			if pda, derr := solana.DeriveMarketPDA(progID, authID, id); derr == nil {
-				pk := solana.Base58Encode(pda[:])
-				if !seen[pk] {
-					seen[pk] = true
-					pubkeys = append(pubkeys, pk)
-				}
-			}
-		}
-		for id := uint64(1); id <= 10; id++ {
-			if pda, derr := solana.DeriveMarketPDA(progID, authID, id); derr == nil {
-				pk := solana.Base58Encode(pda[:])
-				if !seen[pk] {
-					seen[pk] = true
-					pubkeys = append(pubkeys, pk)
-				}
-			}
-		}
-		accs, err = s.sol.GetMultipleAccounts(ctx, pubkeys)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
-	markets := make([]*solana.MarketAccount, 0, len(accs))
+
+	enriched := make([]EnrichedMarket, 0, len(accs))
 	for _, a := range accs {
 		m, decErr := solana.DecodeMarketAccount(a.Pubkey, a.Data)
 		if decErr != nil {
 			continue
 		}
-		markets = append(markets, m)
-	}
-	return markets, nil
-}
-
-func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.ProgramID == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"markets": []any{}})
-		return
-	}
-	markets, err := s.fetchMarkets(r.Context())
-	if err != nil {
-		logJSON("error", "fetchMarkets failed", map[string]any{"error": err.Error()})
-		writeError(w, http.StatusBadGateway, "failed to fetch devnet markets: "+err.Error())
-		return
-	}
-
-	metaMap := map[string]MarketMeta{}
-	if s.markets != nil {
-		if metas, mErr := s.markets.List(r.Context()); mErr == nil {
-			for _, mt := range metas {
-				metaMap[mt.MarketPubkey] = mt
-			}
-		}
-	}
-
-	enriched := make([]EnrichedMarket, 0, len(markets))
-	for _, m := range markets {
 		em := EnrichedMarket{MarketAccount: m}
 		if mt, ok := metaMap[m.Pubkey]; ok {
 			em.Label = mt.Title
@@ -301,13 +274,35 @@ func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
 			em.LadderType = mt.LadderType
 			em.ResolvedValue = mt.ResolvedValue
 			em.ResolveTx = mt.ResolveTx
-			// Skip old settled 5-min markets on homepage, but return them when ?includeSettled=1 (Dashboard)
-			if r.URL.Query().Get("includeSettled") != "1" && mt.MarketKind == "5min" && (m.Status == "resolved" || mt.ResolveTx != "") {
+			if !includeSettled && mt.MarketKind == "5min" && (m.Status == "resolved" || mt.ResolveTx != "") {
 				continue
 			}
 		}
 		enriched = append(enriched, em)
 	}
+
+	s.cacheMu.Lock()
+	s.marketsCache[includeSettled] = cachedMarkets{
+		data:      enriched,
+		expiresAt: time.Now().Add(8 * time.Second),
+	}
+	s.cacheMu.Unlock()
+	return enriched, nil
+}
+
+func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.ProgramID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"markets": []any{}})
+		return
+	}
+	includeSettled := r.URL.Query().Get("includeSettled") == "1"
+	enriched, err := s.fetchEnrichedMarkets(r.Context(), includeSettled)
+	if err != nil {
+		logJSON("error", "fetchEnrichedMarkets failed", map[string]any{"error": err.Error()})
+		writeError(w, http.StatusBadGateway, "failed to fetch devnet markets: "+err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=5, stale-while-revalidate=15")
 	writeJSON(w, http.StatusOK, map[string]any{"markets": enriched})
 }
 
@@ -328,6 +323,7 @@ func (s *Server) handleMarketPolymarket(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	summary := polymarket.SummarizeEvent(ev, meta.LadderType, meta.ScaleMode)
+	w.Header().Set("Cache-Control", "public, max-age=20, stale-while-revalidate=40")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"meta":       meta,
 		"polymarket": summary,
@@ -399,45 +395,41 @@ func (s *Server) handlePositionsByOwner(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, map[string]any{"positions": []any{}})
 		return
 	}
-	var accs []struct {
-		Pubkey string
-		Data   []byte
+	progID, pErr := solana.DecodePubkey(s.cfg.ProgramID)
+	if pErr != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
+		return
 	}
-	var err error
-	if !strings.Contains(s.cfg.SolanaRPCURL, "alchemy.com") {
-		accs, err = s.sol.GetProgramAccountsByDisc(r.Context(), s.cfg.ProgramID, "Position")
-	} else {
-		err = fmt.Errorf("use pda lookup")
+	markets, mErr := s.fetchEnrichedMarkets(r.Context(), true)
+	if mErr != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
+		return
 	}
+	// Only check trader positions (index 1..TradeCount) on markets that actually have trades!
+	// Skipping index 0 (LP position) and 0-trade markets avoids 95% of WASM Ed25519 PDA derivations.
+	pubkeys := make([]string, 0, 32)
+	for _, m := range markets {
+		if m.TradeCount == 0 {
+			continue
+		}
+		mPk, dErr := solana.DecodePubkey(m.Pubkey)
+		if dErr != nil {
+			continue
+		}
+		for idx := uint64(1); idx <= m.TradeCount && len(pubkeys) < 100; idx++ {
+			if pk, derr := s.getCachedPositionPDA(progID, mPk, m.Pubkey, idx); derr == nil {
+				pubkeys = append(pubkeys, pk)
+			}
+		}
+	}
+	if len(pubkeys) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"positions": []any{}})
+		return
+	}
+	accs, err := s.sol.GetMultipleAccounts(r.Context(), pubkeys)
 	if err != nil {
-		// Deterministic Position PDAs for all known markets
-		progID, pErr := solana.DecodePubkey(s.cfg.ProgramID)
-		if pErr != nil {
-			writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
-			return
-		}
-		markets, mErr := s.fetchMarkets(r.Context())
-		if mErr != nil {
-			writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
-			return
-		}
-		pubkeys := make([]string, 0, 32)
-		for _, m := range markets {
-			mPk, dErr := solana.DecodePubkey(m.Pubkey)
-			if dErr != nil {
-				continue
-			}
-			for idx := uint64(0); idx <= m.TradeCount && len(pubkeys) < 100; idx++ {
-				if pda, derr := solana.DerivePositionPDA(progID, mPk, idx); derr == nil {
-					pubkeys = append(pubkeys, solana.Base58Encode(pda[:]))
-				}
-			}
-		}
-		accs, err = s.sol.GetMultipleAccounts(r.Context(), pubkeys)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
-			return
-		}
+		writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
+		return
 	}
 	positions := make([]*solana.PositionAccount, 0)
 	for _, a := range accs {
@@ -481,8 +473,8 @@ func (s *Server) handleMarketTrades(w http.ResponseWriter, r *http.Request) {
 	}
 	pubkeys := make([]string, 0, 25)
 	for idx := m.TradeCount; idx >= start; idx-- {
-		if pda, derr := solana.DerivePositionPDA(progID, mPk, idx); derr == nil {
-			pubkeys = append(pubkeys, solana.Base58Encode(pda[:]))
+		if pk, derr := s.getCachedPositionPDA(progID, mPk, marketPkStr, idx); derr == nil {
+			pubkeys = append(pubkeys, pk)
 		}
 		if idx == 0 {
 			break
