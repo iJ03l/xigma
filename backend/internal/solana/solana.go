@@ -902,41 +902,50 @@ func (c *Client) GetMultipleAccounts(ctx context.Context, pubkeys []string) ([]s
 	if len(pubkeys) == 0 {
 		return nil, nil
 	}
-	params := []any{
-		pubkeys,
-		map[string]any{
-			"encoding":   "base64",
-			"commitment": "confirmed",
-		},
-	}
-	res, err := c.call(ctx, "getMultipleAccounts", params)
-	if err != nil {
-		return nil, err
-	}
-	var parsed struct {
-		Value []*struct {
-			Data []string `json:"data"`
-		} `json:"value"`
-	}
-	if err := json.Unmarshal(res, &parsed); err != nil {
-		return nil, err
-	}
+	const batchSize = 100
 	out := make([]struct {
 		Pubkey string
 		Data   []byte
-	}, 0, len(parsed.Value))
-	for i, acc := range parsed.Value {
-		if acc == nil || len(acc.Data) == 0 || i >= len(pubkeys) {
-			continue
+	}, 0, len(pubkeys))
+
+	for start := 0; start < len(pubkeys); start += batchSize {
+		end := start + batchSize
+		if end > len(pubkeys) {
+			end = len(pubkeys)
 		}
-		b, err := base64.StdEncoding.DecodeString(acc.Data[0])
+		chunk := pubkeys[start:end]
+		params := []any{
+			chunk,
+			map[string]any{
+				"encoding":   "base64",
+				"commitment": "confirmed",
+			},
+		}
+		res, err := c.call(ctx, "getMultipleAccounts", params)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		out = append(out, struct {
-			Pubkey string
-			Data   []byte
-		}{Pubkey: pubkeys[i], Data: b})
+		var parsed struct {
+			Value []*struct {
+				Data []string `json:"data"`
+			} `json:"value"`
+		}
+		if err := json.Unmarshal(res, &parsed); err != nil {
+			return nil, err
+		}
+		for i, acc := range parsed.Value {
+			if acc == nil || len(acc.Data) == 0 || i >= len(chunk) {
+				continue
+			}
+			b, err := base64.StdEncoding.DecodeString(acc.Data[0])
+			if err != nil {
+				continue
+			}
+			out = append(out, struct {
+				Pubkey string
+				Data   []byte
+			}{Pubkey: chunk[i], Data: b})
+		}
 	}
 	return out, nil
 }

@@ -151,7 +151,12 @@ export function CurveTrader({
         setToSigma(market.sigma);
         return;
       }
-      const targetMicro = usdAmount * 1_000_000;
+      const capUsd =
+        market.maxPositionCollateral > 0
+          ? (market.maxPositionCollateral * 0.99) / 1_000_000
+          : Infinity;
+      const safeUsd = Math.min(usdAmount, capUsd);
+      const targetMicro = safeUsd * 1_000_000;
       const maxShiftMu = 2.8 * market.sigma;
       const minSig = Math.max(sigmaMin * 1.02, market.sigma / 2.95);
 
@@ -195,7 +200,7 @@ export function CurveTrader({
         setToSigma(market.sigma - t * (market.sigma - minSig));
       }
     },
-    [market.mu, market.sigma, market.k, sigmaMin]
+    [market.mu, market.sigma, market.k, market.maxPositionCollateral, sigmaMin]
   );
 
   // Exact browser-side gain/loss preview (updates at 60fps while dragging)
@@ -345,6 +350,11 @@ export function CurveTrader({
     (Boolean(market.lockSeconds) && secondsLeft <= (market.lockSeconds ?? 0));
 
   const hasMoved = quote ? quote.collateralMicro > 0 : false;
+  const maxBetMicro = market.maxPositionCollateral > 0 ? market.maxPositionCollateral : Infinity;
+  const exceedsCap = Boolean(
+    hasMoved &&
+      ((quote && quote.collateralMicro > maxBetMicro) || curveStats.maxLossMicro > maxBetMicro)
+  );
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -606,9 +616,16 @@ export function CurveTrader({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Amount to Stake (USDC)
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  Amount to Stake (USDC)
+                </label>
+                {market.maxPositionCollateral > 0 && (
+                  <span className="text-[11px] font-medium text-slate-500">
+                    Max ${formatUsd(market.maxPositionCollateral)}
+                  </span>
+                )}
+              </div>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
                   $
@@ -724,6 +741,13 @@ export function CurveTrader({
             </div>
           </div>
 
+          {exceedsCap && (
+            <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+              Your stake exceeds this market&apos;s{" "}
+              <strong className="font-mono">${formatUsd(market.maxPositionCollateral)}</strong> max bet per
+              trade. Lower your stake or narrow your curve move.
+            </div>
+          )}
           {quoteErr && (
             <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">
               {quoteErr}
@@ -737,22 +761,25 @@ export function CurveTrader({
           {txErr && (
             <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 space-y-2 break-words">
               <div>
-                {txErr.includes("pay transaction fees") ||
-                txErr.includes("prior credit") ||
-                txErr.includes("insufficient")
-                  ? "Your wallet needs free test SOL for gas and Test USDC to place this trade."
-                  : txErr}
+                {txErr.includes("0x177b") || txErr.includes("PositionCapExceeded")
+                  ? `This trade exceeds the market's $${formatUsd(market.maxPositionCollateral)} max bet per trade. Lower your stake or make a smaller curve move.`
+                  : txErr.includes("pay transaction fees") ||
+                      txErr.includes("prior credit") ||
+                      txErr.includes("insufficient")
+                    ? "Your wallet needs free test SOL for gas and Test USDC to place this trade."
+                    : txErr}
               </div>
-              {address && (
-                <button
-                  type="button"
-                  disabled={toppingUp}
-                  onClick={() => void handleTopUp()}
-                  className="w-full py-1.5 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 text-white font-semibold cursor-pointer"
-                >
-                  {toppingUp ? "Sending Test SOL + $1,000 USDC..." : "Get Free Test SOL + $1,000 USDC"}
-                </button>
-              )}
+              {address &&
+                !(txErr.includes("0x177b") || txErr.includes("PositionCapExceeded")) && (
+                  <button
+                    type="button"
+                    disabled={toppingUp}
+                    onClick={() => void handleTopUp()}
+                    className="w-full py-1.5 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 text-white font-semibold cursor-pointer"
+                  >
+                    {toppingUp ? "Sending Test SOL + $1,000 USDC..." : "Get Free Test SOL + $1,000 USDC"}
+                  </button>
+                )}
             </div>
           )}
           {txSig && (
@@ -779,7 +806,7 @@ export function CurveTrader({
         </div>
 
         <button
-          disabled={Boolean(address) && (!hasMoved || submitting || isLocked)}
+          disabled={Boolean(address) && (!hasMoved || submitting || isLocked || exceedsCap)}
           onClick={() => {
             if (!address) {
               openModal();
@@ -797,9 +824,11 @@ export function CurveTrader({
                 : `Locked for Settlement (${secondsLeft}s)`
               : !hasMoved
                 ? "Pick an Amount or Drag Curve"
-                : submitting
-                  ? "Confirming Trade..."
-                  : `Place Trade · $${formatUsd(stakeMicro)}`}
+                : exceedsCap
+                  ? `Exceeds $${formatUsd(market.maxPositionCollateral)} Max Bet`
+                  : submitting
+                    ? "Confirming Trade..."
+                    : `Place Trade · $${formatUsd(stakeMicro)}`}
         </button>
       </div>
     </div>
