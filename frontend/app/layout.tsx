@@ -4,9 +4,45 @@ import { WalletProvider } from "../components/WalletContext";
 import { Navbar } from "../components/Navbar";
 
 export const metadata: Metadata = {
-  title: "Xigma — Trade the whole curve, not one strike",
+  metadataBase: new URL("https://xigma-web.idahorjoel.workers.dev"),
+  title: {
+    default: "Xigma | Trade the whole curve, not one strike",
+    template: "%s | Xigma",
+  },
   description:
-    "Gaussian distribution prediction market AMM on Solana devnet with pm-AMM time-decay liquidity.",
+    "Predict where prices, elections, economic releases, and sports totals will land in one simple curve trade.",
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: "/apple-touch-icon.png",
+  },
+  openGraph: {
+    title: "Xigma | Trade the whole curve, not one strike",
+    description:
+      "Predict where prices, elections, economic releases, and sports totals will land in one simple curve trade.",
+    url: "https://xigma-web.idahorjoel.workers.dev",
+    siteName: "Xigma",
+    type: "website",
+    locale: "en_US",
+    images: [
+      {
+        url: "/og-card.jpg",
+        width: 1280,
+        height: 720,
+        alt: "Xigma: Trade the whole curve, not one strike.",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Xigma | Trade the whole curve, not one strike",
+    description:
+      "Predict where prices, elections, economic releases, and sports totals will land in one simple curve trade.",
+    images: ["/og-card.jpg"],
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

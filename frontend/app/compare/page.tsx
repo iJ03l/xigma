@@ -71,7 +71,7 @@ export default function ComparePage() {
           5 Trades on a Ladder vs 1 on Xigma
         </h1>
         <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-          Paste Yes/No prices from any strike ladder (like World.xyz) to see the single curve that matches them — and where individual strikes are mispriced.
+          Paste Yes/No prices from any strike ladder (like World.xyz) to see the single curve that matches them, and where individual strikes are mispriced.
         </p>
       </div>
 

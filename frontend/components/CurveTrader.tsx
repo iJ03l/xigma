@@ -299,7 +299,7 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
             <h2 className="text-lg font-semibold text-slate-900">Shape Your Prediction</h2>
             <p className="text-xs text-slate-500">
               Drag the <span className="text-teal-600 font-semibold">peak</span> to your target and the{" "}
-              <span className="text-teal-600 font-semibold">side handle</span> to set your confidence — or pick an amount on the right.
+              <span className="text-teal-600 font-semibold">side handle</span> to set your confidence, or pick an amount on the right.
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs">

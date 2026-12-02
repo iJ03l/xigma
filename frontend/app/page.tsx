@@ -51,7 +51,7 @@ export default function HomePage() {
             Trade the whole curve, not one strike.
           </h1>
           <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
-            Drag a simple curve to predict where a price, election, or economic number will land — and how confident you are — all in{" "}
+            Drag a simple curve to predict where a price, election, or economic number will land, and how confident you are, all in{" "}
             <strong className="text-slate-900">one trade</strong>.
           </p>
           <div className="flex flex-wrap gap-3 pt-2">
