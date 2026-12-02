@@ -334,82 +334,81 @@ export default function MarketDetailPage() {
         </div>
       )}
 
-      {/* Resolution & Payouts */}
+      {/* Market Terms & Auto-Settlement */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Resolution & Payouts</h2>
+            <h2 className="text-base font-semibold text-slate-900">Market Terms & Auto-Settlement</h2>
             <p className="text-xs text-slate-500">
               {market.status === "resolved"
-                ? "This market has settled via Polymarket. Claim any winning payouts below."
-                : "Once Polymarket resolves this event, click below to settle on Solana and unlock payouts."}
+                ? "This market settled automatically. Claim any winning payouts below."
+                : "This market settles automatically after close. Winning payouts unlock here and in your Dashboard."}
             </p>
           </div>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-            {market.status === "resolved" ? "Settled" : polySummary?.resolved ? "Ready to Settle" : "Open"}
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-100">
+            {market.status === "resolved" ? "Settled" : "Auto-Settling"}
           </span>
         </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="text-slate-500">Resolution Source</div>
+            <div className="font-semibold text-slate-900 mt-0.5">
+              {market.marketKind === "5min"
+                ? `Live ${market.assetSymbol ?? "Spot"} USD Price`
+                : "Polymarket Official Outcome"}
+            </div>
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="text-slate-500">Anti-Snipe Lock</div>
+            <div className="font-semibold text-slate-900 mt-0.5">
+              Final {Math.round((market.lockSeconds || 300) / 60)} min locked before close
+            </div>
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="text-slate-500">Trading Fee · Max Stake</div>
+            <div className="font-semibold text-slate-900 mt-0.5">
+              {(market.feeRate * 100).toFixed(1)}% · ${formatUsd(market.maxPositionCollateral)}
+            </div>
+          </div>
+        </div>
+
         {market.status === "active" ? (
-          <div className="space-y-3">
-            {market.polymarketSlug && (
-              <button
-                disabled={busy}
-                onClick={() => void handlePolymarketResolve()}
-                className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer transition-colors"
-              >
-                {busy ? "Checking Polymarket..." : "Settle via Polymarket Oracle"}
-              </button>
-            )}
-
+          isAuthority ? (
             <details className="group">
-              <summary className="text-xs font-medium text-slate-500 cursor-pointer hover:text-slate-800 select-none">
-                Advanced settlement options
+              <summary className="text-xs font-medium text-slate-400 cursor-pointer hover:text-slate-700 select-none">
+                Admin override
               </summary>
-              <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
-                {scaleMode === "log" && (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
-                    <div className="text-xs font-semibold text-slate-800">Settle with Live Price Feed</div>
-                    <input
-                      type="text"
-                      value={priceUpdatePubkey}
-                      onChange={(e) => setPriceUpdatePubkey(e.target.value)}
-                      placeholder="Price update account address..."
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
-                    />
-                    <button
-                      disabled={!address || !priceUpdatePubkey || busy}
-                      onClick={() => void handlePythResolve()}
-                      className="w-full py-2 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Settle Market
-                    </button>
-                  </div>
+              <div className="mt-3 flex flex-wrap gap-3">
+                {market.polymarketSlug && (
+                  <button
+                    disabled={busy}
+                    onClick={() => void handlePolymarketResolve()}
+                    className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {busy ? "Checking..." : "Trigger Polymarket Settle Now"}
+                  </button>
                 )}
-
-                {isAuthority && (
-                  <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-2.5">
-                    <div className="text-xs font-semibold text-amber-900">Manual Settlement (Admin)</div>
-                    <input
-                      type="number"
-                      step="any"
-                      value={adminValue}
-                      onChange={(e) => setAdminValue(e.target.value)}
-                      placeholder={`Final value in ${unit}`}
-                      className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
-                    />
-                    <button
-                      disabled={!address || !adminValue || busy}
-                      onClick={() => void handleAdminResolve()}
-                      className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Settle Manually
-                    </button>
-                  </div>
-                )}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    step="any"
+                    value={adminValue}
+                    onChange={(e) => setAdminValue(e.target.value)}
+                    placeholder={`Manual ${unit}`}
+                    className="w-32 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900"
+                  />
+                  <button
+                    disabled={!address || !adminValue || busy}
+                    onClick={() => void handleAdminResolve()}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Manual Settle
+                  </button>
+                </div>
               </div>
             </details>
-          </div>
+          ) : null
         ) : (
           <div className="space-y-3">
             <div className="text-sm text-slate-700">

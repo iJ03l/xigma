@@ -124,7 +124,7 @@ func (s *Server) RunAutoSettleAndRoll(ctx context.Context) (*AutoSettleReport, e
 				continue
 			}
 			marketID := 500000 + slotBucket*10 + sp.offset
-			expiry := now + 300 // 5 minutes
+			expiry := now + 600 // 5-min active trading window + 5-min on-chain anti-snipe lock
 			txB64, marketPda, bErr := solana.BuildSignedInitMarketTx(priv, progID, mintPk, solana.InitMarketTxParams{
 				MarketID:              marketID,
 				ExpiryUnix:            expiry,
@@ -160,7 +160,7 @@ func (s *Server) RunAutoSettleAndRoll(ctx context.Context) (*AutoSettleReport, e
 				LadderType:   "above",
 				MarketKind:   "5min",
 				AssetSymbol:  sp.symbol,
-				LockSeconds:  45,
+				LockSeconds:  300,
 				ExpiryUnix:   expiry,
 			})
 			rep.Launched = append(rep.Launched, fmt.Sprintf("%s ($%.2f) -> %s", title, price, sig))
