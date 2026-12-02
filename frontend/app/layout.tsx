@@ -30,8 +30,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: "/og-card.jpg",
-        width: 1280,
-        height: 720,
+        width: 1200,
+        height: 630,
         alt: "Xigma: Trade the whole curve, not one strike.",
       },
     ],
