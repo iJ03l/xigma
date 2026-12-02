@@ -163,6 +163,92 @@ export function formatOutcome(x: number, scaleMode: "log" | "linear" = "log", un
   return `${x.toFixed(1)} ${unit}`;
 }
 
+export function computeCurveGainLoss(
+  fromMu: number,
+  fromSigma: number,
+  toMu: number,
+  toSigma: number,
+  k: number
+): { maxProfitMicro: number; maxLossMicro: number; bestX: number } {
+  const maxSig = Math.max(fromSigma, toSigma);
+  const lo = Math.min(fromMu, toMu) - 5 * maxSig;
+  const hi = Math.max(fromMu, toMu) + 5 * maxSig;
+  const N = 240;
+  const dx = (hi - lo) / N;
+
+  let maxProfit = 0;
+  let maxLoss = 0;
+  let bestX = toMu;
+
+  const check = (x: number) => {
+    const diff = evalCurve(x, toMu, toSigma, k) - evalCurve(x, fromMu, fromSigma, k);
+    if (diff > maxProfit) {
+      maxProfit = diff;
+      bestX = x;
+    }
+    if (-diff > maxLoss) {
+      maxLoss = -diff;
+    }
+  };
+
+  for (let i = 0; i <= N; i++) {
+    check(lo + i * dx);
+  }
+  check(toMu);
+  check(fromMu);
+
+  return { maxProfitMicro: maxProfit, maxLossMicro: maxLoss, bestX };
+}
+
+const MARKET_META_BY_ID: Record<number, { label: string; unit: string }> = {
+  1: { label: "SOL / USD · Dec 15 Close", unit: "USD" },
+  2: { label: "BTC / USD · Dec 15 Close", unit: "USD" },
+  3: { label: "ETH / USD · Dec 15 Close", unit: "USD" },
+  4: { label: "US House Midterms · Majority Seats", unit: "seats" },
+  5: { label: "US CPI Inflation Print (%)", unit: "%" },
+  6: { label: "NFL Prime Time · Total Points", unit: "pts" },
+};
+
+const MARKET_META_BY_FEED: Record<string, { label: string; unit: string }> = {
+  ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d: {
+    label: "SOL / USD",
+    unit: "USD",
+  },
+  e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43: {
+    label: "BTC / USD",
+    unit: "USD",
+  },
+  ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace: {
+    label: "ETH / USD",
+    unit: "USD",
+  },
+};
+
+export function enrichMarket(m: MarketDTO): MarketDTO {
+  if (m.label && m.unit) return m;
+  const byId = MARKET_META_BY_ID[m.marketId];
+  if (byId) {
+    return { ...m, label: m.label ?? byId.label, unit: m.unit ?? byId.unit };
+  }
+  const byFeed = MARKET_META_BY_FEED[m.pythFeedId];
+  if (byFeed) {
+    return { ...m, label: m.label ?? byFeed.label, unit: m.unit ?? byFeed.unit };
+  }
+  const fallbackUnit =
+    m.scaleMode === "linear"
+      ? m.category === "political"
+        ? "seats"
+        : m.category === "macro"
+          ? "%"
+          : "pts"
+      : "USD";
+  return {
+    ...m,
+    label: m.label ?? `Market #${m.marketId}`,
+    unit: m.unit ?? fallbackUnit,
+  };
+}
+
 const NOW_SEC = Math.floor(Date.now() / 1000);
 
 export const DEMO_PREVIEW_MARKETS: MarketDTO[] = [

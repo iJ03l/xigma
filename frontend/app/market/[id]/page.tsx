@@ -8,6 +8,7 @@ import { CurveTrader } from "../../../components/CurveTrader";
 import { useWallet } from "../../../components/WalletContext";
 import {
   DEMO_PREVIEW_MARKETS,
+  enrichMarket,
   formatOutcome,
   formatUsd,
   type MarketDTO,
@@ -43,7 +44,7 @@ export default function MarketDetailPage() {
       .then((r) => r.json())
       .then((d: { markets?: MarketDTO[] }) => {
         const found = d.markets?.find((m) => m.pubkey === params.id);
-        setMarket(found ?? fallback);
+        setMarket(found ? enrichMarket(found) : fallback);
       })
       .catch(() => setMarket(fallback));
   }, [params.id]);

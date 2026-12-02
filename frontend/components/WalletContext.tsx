@@ -1,5 +1,6 @@
 "use client";
 
+import { Buffer } from "buffer";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Keypair, Transaction } from "@solana/web3.js";
 import {
@@ -7,6 +8,10 @@ import {
   getOrCreateBurnerKeypair,
   type SolanaProvider,
 } from "../lib/wallet";
+
+if (typeof globalThis !== "undefined" && !globalThis.Buffer) {
+  globalThis.Buffer = Buffer;
+}
 
 interface WalletCtx {
   address: string | null;

@@ -1,6 +1,8 @@
 "use client";
 
+import { Buffer } from "buffer";
 import {
+  ComputeBudgetProgram,
   Connection,
   PublicKey,
   SystemProgram,
@@ -8,6 +10,10 @@ import {
   TransactionInstruction,
 } from "@solana/web3.js";
 import { floatToI80F48, type MarketDTO, type PositionDTO } from "./amm";
+
+if (typeof globalThis !== "undefined" && !globalThis.Buffer) {
+  globalThis.Buffer = Buffer;
+}
 
 export const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 export const ASSOC_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
@@ -106,7 +112,9 @@ export async function buildTradeTx(params: {
   });
 
   const { blockhash } = await connection.getLatestBlockhash("confirmed");
-  return new Transaction({ recentBlockhash: blockhash, feePayer: params.trader }).add(ix);
+  return new Transaction({ recentBlockhash: blockhash, feePayer: params.trader })
+    .add(ComputeBudgetProgram.setComputeUnitLimit({ units: 700_000 }))
+    .add(ix);
 }
 
 export async function buildClaimTx(params: {

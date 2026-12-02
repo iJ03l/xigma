@@ -125,9 +125,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 const defaultMarketAuthority = "dtr4CSb1v2rLdqkNpnUDtF1bUAqdSkf2XR8yEdRotHh"
 
-var knownDevnetMarkets = []string{
-	"FDusYZWLYYxPrQwWpWvQ9iVCGJkYCXSXwTbePeaTeTKg",
-}
+var knownDevnetMarkets = []string{}
 
 func (s *Server) fetchMarkets(ctx context.Context) ([]*solana.MarketAccount, error) {
 	var accs []struct {

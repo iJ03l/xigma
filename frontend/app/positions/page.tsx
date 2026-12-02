@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "../../components/WalletContext";
-import { formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
+import { enrichMarket, formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
 import { buildClaimTx, getConnection } from "../../lib/tx";
 
 export default function PositionsPage() {
@@ -21,7 +21,7 @@ export default function PositionsPage() {
       .then((r) => r.json())
       .then((d: { markets?: MarketDTO[] }) => {
         const map: Record<string, MarketDTO> = {};
-        for (const m of d.markets ?? []) map[m.pubkey] = m;
+        for (const m of d.markets ?? []) map[m.pubkey] = enrichMarket(m);
         setMarketsMap(map);
       })
       .catch(() => {});

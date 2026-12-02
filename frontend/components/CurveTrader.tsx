@@ -1,24 +1,24 @@
 "use client";
 
+import { Buffer } from "buffer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PublicKey } from "@solana/web3.js";
 import {
-  Connection,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-  TransactionInstruction,
-} from "@solana/web3.js";
-import {
+  computeCurveGainLoss,
   computePeak,
   computeSigmaMin,
   evalCurve,
-  floatToI80F48,
   formatOutcome,
   formatUsd,
   probInRange,
   type MarketDTO,
 } from "../lib/amm";
+import { buildTradeTx, getConnection } from "../lib/tx";
 import { useWallet } from "./WalletContext";
+
+if (typeof globalThis !== "undefined" && !globalThis.Buffer) {
+  globalThis.Buffer = Buffer;
+}
 
 interface QuoteResponse {
   quote: {
@@ -35,34 +35,14 @@ interface QuoteResponse {
   };
 }
 
-const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
-const ASSOC_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
-
-async function sha256First8(text: string): Promise<Uint8Array> {
-  const data = new TextEncoder().encode(text);
-  const hash = await crypto.subtle.digest("SHA-256", data);
-  return new Uint8Array(hash).slice(0, 8);
-}
-
-function writeI128LE(buf: Uint8Array, offset: number, val: bigint): void {
-  const mask = (1n << 128n) - 1n;
-  let u = val < 0n ? (1n << 128n) + val : val;
-  u = u & mask;
-  for (let i = 0; i < 16; i++) {
-    buf[offset + i] = Number((u >> BigInt(i * 8)) & 0xffn);
-  }
-}
-
-function writeU64LE(buf: Uint8Array, offset: number, val: bigint): void {
-  for (let i = 0; i < 8; i++) {
-    buf[offset + i] = Number((val >> BigInt(i * 8)) & 0xffn);
-  }
-}
+type DirectionMode = "higher" | "tighter" | "lower";
 
 export function CurveTrader({ market }: { market: MarketDTO }) {
   const { address, signTransaction } = useWallet();
   const [toMu, setToMu] = useState<number>(market.mu);
   const [toSigma, setToSigma] = useState<number>(market.sigma);
+  const [direction, setDirection] = useState<DirectionMode>("higher");
+  const [stakeInput, setStakeInput] = useState<string>("");
   const [quote, setQuote] = useState<QuoteResponse["quote"] | null>(null);
   const [quoteErr, setQuoteErr] = useState<string | null>(null);
   const [txSig, setTxSig] = useState<string | null>(null);
@@ -123,6 +103,67 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
     [plotH, maxPeak]
   );
 
+  // Size the curve shift to match a target dollar stake along the chosen direction
+  const applyStakeAmount = useCallback(
+    (usdAmount: number, dir: DirectionMode) => {
+      if (!Number.isFinite(usdAmount) || usdAmount <= 0) {
+        setToMu(market.mu);
+        setToSigma(market.sigma);
+        return;
+      }
+      const targetMicro = usdAmount * 1_000_000;
+      const maxShiftMu = 2.8 * market.sigma;
+      const minSig = Math.max(sigmaMin * 1.02, market.sigma / 2.95);
+
+      // Binary search t in [0, 1] so maxLossMicro(t) ≈ targetMicro
+      let lo = 0;
+      let hi = 1;
+      for (let iter = 0; iter < 24; iter++) {
+        const mid = (lo + hi) / 2;
+        let candMu = market.mu;
+        let candSig = market.sigma;
+        if (dir === "higher") {
+          candMu = market.mu + mid * maxShiftMu;
+        } else if (dir === "lower") {
+          candMu = market.mu - mid * maxShiftMu;
+        } else {
+          candSig = market.sigma - mid * (market.sigma - minSig);
+        }
+        const { maxLossMicro } = computeCurveGainLoss(
+          market.mu,
+          market.sigma,
+          candMu,
+          candSig,
+          market.k
+        );
+        if (maxLossMicro < targetMicro) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+
+      const t = (lo + hi) / 2;
+      if (dir === "higher") {
+        setToMu(market.mu + t * maxShiftMu);
+        setToSigma(market.sigma);
+      } else if (dir === "lower") {
+        setToMu(market.mu - t * maxShiftMu);
+        setToSigma(market.sigma);
+      } else {
+        setToMu(market.mu);
+        setToSigma(market.sigma - t * (market.sigma - minSig));
+      }
+    },
+    [market.mu, market.sigma, market.k, sigmaMin]
+  );
+
+  // Exact browser-side gain/loss preview (updates at 60fps while dragging)
+  const curveStats = useMemo(
+    () => computeCurveGainLoss(market.mu, market.sigma, toMu, toSigma, market.k),
+    [market.mu, market.sigma, market.k, toMu, toSigma]
+  );
+
   // Fetch exact Newton x_hint + certificate quote from Go Worker
   useEffect(() => {
     let cancelled = false;
@@ -165,13 +206,17 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
       const px = ((e.clientX - rect.left) / rect.width) * width;
       const xVal = fromSvgX(Math.max(padL, Math.min(width - padR, px)));
       if (draggingRef.current === "mu") {
-        setToMu(Math.max(xMin + market.sigma, Math.min(xMax - market.sigma, xVal)));
+        const nextMu = Math.max(xMin + market.sigma, Math.min(xMax - market.sigma, xVal));
+        setToMu(nextMu);
+        setDirection(nextMu >= market.mu ? "higher" : "lower");
+        setStakeInput("");
       } else {
         const nextSigma = Math.max(sigmaMin, Math.min(sigmaMax, Math.abs(xVal - toMu)));
         setToSigma(nextSigma);
+        setStakeInput("");
       }
     },
-    [fromSvgX, xMin, xMax, market.sigma, sigmaMin, sigmaMax, toMu]
+    [fromSvgX, xMin, xMax, market.mu, market.sigma, sigmaMin, sigmaMax, toMu]
   );
 
   const { oldPath, newPath, gainArea, lossArea } = useMemo(() => {
@@ -197,7 +242,6 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
       lossPts.push(`${sx},${f > g ? syF : syMin}`);
     }
 
-    // Closed polygon between f and g
     const basePts: string[] = [];
     for (let i = N; i >= 0; i--) {
       const x = xMin + i * dx;
@@ -215,64 +259,21 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
   }, [xMin, xMax, market.mu, market.sigma, market.k, toMu, toSigma, toSvgX, toSvgY]);
 
   const handleSubmitTrade = async () => {
-    if (!address || !quote) return;
+    if (!address || !quote || quote.collateralMicro <= 0) return;
     setSubmitting(true);
     setTxErr(null);
     setTxSig(null);
     try {
-      const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC ?? "https://api.devnet.solana.com";
-      const programId = new PublicKey(
-        process.env.NEXT_PUBLIC_PROGRAM_ID ?? "EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H"
-      );
-      const connection = new Connection(rpcUrl, "confirmed");
-      const trader = new PublicKey(address);
-      const marketPk = new PublicKey(market.pubkey);
-      const vaultPk = new PublicKey(market.vault);
-      const mintPk = new PublicKey(market.usdcMint);
-
-      const [traderUsdc] = PublicKey.findProgramAddressSync(
-        [trader.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), mintPk.toBuffer()],
-        ASSOC_TOKEN_PROGRAM_ID
-      );
-
-      const nextIdxBuf = new Uint8Array(8);
-      writeU64LE(nextIdxBuf, 0, BigInt(market.tradeCount + 1));
-      const [positionPk] = PublicKey.findProgramAddressSync(
-        [Buffer.from("position"), marketPk.toBuffer(), nextIdxBuf],
-        programId
-      );
-
-      // Serialize Anchor `trade(TradeParams)` instruction data:
-      // 8-byte disc + 5 * i128 (80 bytes) + u64 max_collateral (8 bytes) = 96 bytes
-      // Field order: new_mu, new_sigma, x_hint, max_collateral, expected_from_mu, expected_from_sigma
-      const disc = await sha256First8("global:trade");
-      const data = new Uint8Array(8 + 16 + 16 + 16 + 8 + 16 + 16);
-      data.set(disc, 0);
-      writeI128LE(data, 8, floatToI80F48(toMu));
-      writeI128LE(data, 24, floatToI80F48(toSigma));
-      writeI128LE(data, 40, floatToI80F48(quote.xHint));
-      writeU64LE(data, 56, BigInt(quote.totalInMicro + 10)); // +10 micro-USDC rounding slack
-      writeI128LE(data, 64, floatToI80F48(market.mu));
-      writeI128LE(data, 80, floatToI80F48(market.sigma));
-
-      const ix = new TransactionInstruction({
-        programId,
-        keys: [
-          { pubkey: trader, isSigner: true, isWritable: true },
-          { pubkey: marketPk, isSigner: false, isWritable: true },
-          { pubkey: vaultPk, isSigner: false, isWritable: true },
-          { pubkey: traderUsdc, isSigner: false, isWritable: true },
-          { pubkey: positionPk, isSigner: false, isWritable: true },
-          { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        ],
-        data: Buffer.from(data),
+      const tx = await buildTradeTx({
+        trader: new PublicKey(address),
+        market,
+        toMu,
+        toSigma,
+        xHint: quote.xHint,
+        maxCollateralMicro: quote.totalInMicro + 100,
       });
-
-      const { blockhash } = await connection.getLatestBlockhash("confirmed");
-      const tx = new Transaction({ recentBlockhash: blockhash, feePayer: trader }).add(ix);
       const signed = await signTransaction(tx);
-      const sig = await connection.sendRawTransaction(signed.serialize());
+      const sig = await getConnection().sendRawTransaction(signed.serialize());
       setTxSig(sig);
     } catch (e) {
       setTxErr(e instanceof Error ? e.message : "Trade transaction failed");
@@ -283,7 +284,12 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
 
   const pRangeBefore = probInRange(market.mu, market.sigma, rangeLow, rangeHigh, scaleMode);
   const pRangeAfter = probInRange(toMu, toSigma, rangeLow, rangeHigh, scaleMode);
-  const maxProfit = quote ? Math.max(0, quote.peakNew - quote.peakOld) : 0;
+
+  const stakeMicro = quote ? quote.totalInMicro : 0;
+  const maxProfitMicro = curveStats.maxProfitMicro;
+  const maxPayoutMicro = stakeMicro + maxProfitMicro;
+  const multiplier = stakeMicro > 0 ? maxPayoutMicro / stakeMicro : 0;
+  const hasMoved = quote ? quote.collateralMicro > 0 : false;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -293,7 +299,7 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
             <h2 className="text-lg font-semibold text-slate-900">Shape Your Prediction</h2>
             <p className="text-xs text-slate-500">
               Drag the <span className="text-teal-600 font-semibold">peak</span> to your target and the{" "}
-              <span className="text-teal-600 font-semibold">side handle</span> to set your confidence.
+              <span className="text-teal-600 font-semibold">side handle</span> to set your confidence — or pick an amount on the right.
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs">
@@ -335,8 +341,8 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
           />
 
           {/* Gain & Loss shaded regions */}
-          <path d={gainArea} fill="rgba(16, 185, 129, 0.20)" />
-          <path d={lossArea} fill="rgba(244, 63, 94, 0.18)" />
+          <path d={gainArea} fill="rgba(16, 185, 129, 0.22)" />
+          <path d={lossArea} fill="rgba(244, 63, 94, 0.16)" />
 
           {/* Old Market Curve (grey dashed) */}
           <path d={oldPath} fill="none" stroke="#64748b" strokeWidth="2" strokeDasharray="5 4" />
@@ -401,7 +407,12 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
               max={xMax - market.sigma}
               step={market.sigma / 100}
               value={toMu}
-              onChange={(e) => setToMu(parseFloat(e.target.value))}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                setToMu(v);
+                setDirection(v >= market.mu ? "higher" : "lower");
+                setStakeInput("");
+              }}
               className="w-full accent-teal-600"
             />
           </div>
@@ -418,41 +429,140 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
               max={sigmaMax}
               step={(sigmaMax - sigmaMin) / 100}
               value={toSigma}
-              onChange={(e) => setToSigma(parseFloat(e.target.value))}
+              onChange={(e) => {
+                setToSigma(parseFloat(e.target.value));
+                setStakeInput("");
+              }}
               className="w-full accent-teal-600"
             />
           </div>
         </div>
       </div>
 
-      {/* Right Column: Order Summary */}
+      {/* Right Column: Trade Ticket */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col justify-between gap-5">
         <div className="space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900">Order Summary</h3>
+          <h3 className="text-lg font-semibold text-slate-900">Place Your Forecast</h3>
 
+          {/* Quick Direction + Stake Amount Input */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+              {(
+                [
+                  { id: "higher", label: "Higher ↑" },
+                  { id: "tighter", label: "Tight Range ◎" },
+                  { id: "lower", label: "Lower ↓" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setDirection(opt.id);
+                    const amt = parseFloat(stakeInput) || (quote ? quote.collateralMicro / 1_000_000 : 25) || 25;
+                    setStakeInput(String(Math.round(amt)));
+                    applyStakeAmount(amt, opt.id);
+                  }}
+                  className={`py-1.5 rounded-lg transition-colors cursor-pointer ${
+                    direction === opt.id
+                      ? "bg-white text-teal-700 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Amount to Stake (USDC)
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
+                  $
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={
+                    stakeInput !== ""
+                      ? stakeInput
+                      : quote && quote.collateralMicro > 0
+                        ? (quote.collateralMicro / 1_000_000).toFixed(2)
+                        : ""
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setStakeInput(raw);
+                    const parsed = parseFloat(raw);
+                    if (Number.isFinite(parsed) && parsed > 0) {
+                      applyStakeAmount(parsed, direction);
+                    }
+                  }}
+                  placeholder="Enter amount (e.g. 25)"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-7 pr-3 py-2 text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-teal-500"
+                />
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 mt-2">
+                {[10, 25, 50, 100].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => {
+                      setStakeInput(String(amt));
+                      applyStakeAmount(amt, direction);
+                    }}
+                    className="py-1.5 rounded-lg border border-slate-200 bg-white hover:border-teal-400 hover:bg-teal-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                  >
+                    ${amt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Payout Summary */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-sm">
             <div className="flex justify-between">
-              <span className="text-slate-600">Max You Can Lose</span>
-              <span className="font-mono font-medium text-slate-900">
-                {quote ? `$${formatUsd(quote.collateralMicro)}` : "—"}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-600">Trading Fee</span>
-              <span className="font-mono text-slate-700">
-                {quote ? `$${formatUsd(quote.feeMicro)}` : "—"}
-              </span>
-            </div>
-            <div className="flex justify-between border-t border-slate-200 pt-2.5">
-              <span className="text-slate-900 font-semibold">Total to Stake</span>
-              <span className="font-mono text-teal-700 font-bold">
-                {quote ? `$${formatUsd(quote.totalInMicro)}` : "—"}
+              <span className="text-slate-600">You Stake (Max Risk)</span>
+              <span className="font-mono font-semibold text-slate-900">
+                {hasMoved && quote ? `$${formatUsd(quote.totalInMicro)}` : "$0.00"}
               </span>
             </div>
             <div className="flex justify-between text-xs">
-              <span className="text-slate-500">Max Potential Profit</span>
-              <span className="font-mono font-medium text-emerald-700">+${formatUsd(maxProfit)}</span>
+              <span className="text-slate-500">Includes Trading Fee</span>
+              <span className="font-mono text-slate-600">
+                {hasMoved && quote ? `$${formatUsd(quote.feeMicro)}` : "$0.00"}
+              </span>
             </div>
+            <div className="flex justify-between border-t border-slate-200 pt-2.5">
+              <span className="text-slate-700 font-medium">Max Potential Profit</span>
+              <span className="font-mono font-bold text-emerald-600">
+                +${formatUsd(maxProfitMicro)}
+              </span>
+            </div>
+            <div className="flex justify-between items-baseline">
+              <span className="text-slate-900 font-semibold">Max Payout if Right</span>
+              <span className="font-mono text-teal-700 font-bold">
+                ${formatUsd(maxPayoutMicro)}
+                {multiplier > 1.01 ? (
+                  <span className="ml-1.5 text-xs font-semibold text-emerald-700">
+                    ({multiplier.toFixed(2)}x)
+                  </span>
+                ) : null}
+              </span>
+            </div>
+            {hasMoved && (
+              <div className="text-[11px] text-slate-500 pt-1">
+                Peak payout if final outcome lands near{" "}
+                <strong className="font-mono text-slate-700">
+                  {formatOutcome(curveStats.bestX, scaleMode, unit)}
+                </strong>
+                .
+              </div>
+            )}
           </div>
 
           {/* Range Checker */}
@@ -506,15 +616,17 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
         </div>
 
         <button
-          disabled={!address || !quote || submitting || market.status !== "active" || market.paused}
+          disabled={!address || !hasMoved || submitting || market.status !== "active" || market.paused}
           onClick={() => void handleSubmitTrade()}
           className="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white shadow-xs transition-colors cursor-pointer"
         >
           {!address
             ? "Connect Wallet to Trade"
-            : submitting
-              ? "Confirming Trade..."
-              : "Place Trade"}
+            : !hasMoved
+              ? "Pick an Amount or Drag Curve"
+              : submitting
+                ? "Confirming Trade..."
+                : `Place Trade · $${formatUsd(stakeMicro)}`}
         </button>
       </div>
     </div>

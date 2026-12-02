@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   DEMO_PREVIEW_MARKETS,
+  enrichMarket,
   formatOutcome,
   formatUsd,
   type MarketDTO,
@@ -26,7 +27,7 @@ export default function HomePage() {
       .then((r) => r.json())
       .then((d: { markets?: MarketDTO[] }) => {
         if (d.markets && d.markets.length > 0) {
-          setMarkets(d.markets);
+          setMarkets(d.markets.map(enrichMarket));
         } else {
           setMarkets(DEMO_PREVIEW_MARKETS);
         }
