@@ -711,6 +711,24 @@ func (c *Client) GetBalance(ctx context.Context, pubkey string) (uint64, error) 
 	return parsed.Value, nil
 }
 
+func (c *Client) GetTokenBalance(ctx context.Context, ataPubkey string) (uint64, error) {
+	res, err := c.call(ctx, "getTokenAccountBalance", []any{ataPubkey, map[string]string{"commitment": "confirmed"}})
+	if err != nil {
+		return 0, err
+	}
+	var parsed struct {
+		Value struct {
+			Amount string `json:"amount"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal(res, &parsed); err != nil {
+		return 0, err
+	}
+	var amt uint64
+	fmt.Sscanf(parsed.Value.Amount, "%d", &amt)
+	return amt, nil
+}
+
 func (c *Client) SendTransaction(ctx context.Context, txBase64 string) (string, error) {
 	res, err := c.call(ctx, "sendTransaction", []any{
 		txBase64,

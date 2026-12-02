@@ -73,7 +73,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/markets", s.handleListMarkets)
+	mux.HandleFunc("GET /api/markets/{market}/trades", s.handleMarketTrades)
 	mux.HandleFunc("GET /api/positions/{owner}", s.handlePositionsByOwner)
+	mux.HandleFunc("GET /api/balance/{owner}", s.handleOwnerBalance)
 	mux.HandleFunc("POST /api/quote", s.handleQuote)
 	mux.HandleFunc("POST /api/compare/fit", s.handleCompareFit)
 	mux.HandleFunc("GET /api/pyth/latest", s.handlePythLatest)
@@ -249,6 +251,76 @@ func (s *Server) handlePositionsByOwner(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"positions": positions})
+}
+
+func (s *Server) handleMarketTrades(w http.ResponseWriter, r *http.Request) {
+	marketPkStr := r.PathValue("market")
+	if marketPkStr == "" || s.cfg.ProgramID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"trades": []any{}})
+		return
+	}
+	progID, err := solana.DecodePubkey(s.cfg.ProgramID)
+	mPk, mErr := solana.DecodePubkey(marketPkStr)
+	if err != nil || mErr != nil {
+		writeError(w, http.StatusBadRequest, "invalid market address")
+		return
+	}
+	// Fetch market account first to know tradeCount
+	mAccs, err := s.sol.GetMultipleAccounts(r.Context(), []string{marketPkStr})
+	if err != nil || len(mAccs) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"trades": []any{}})
+		return
+	}
+	m, err := solana.DecodeMarketAccount(mAccs[0].Pubkey, mAccs[0].Data)
+	if err != nil || m.TradeCount == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"trades": []any{}})
+		return
+	}
+	start := uint64(1)
+	if m.TradeCount > 25 {
+		start = m.TradeCount - 24
+	}
+	pubkeys := make([]string, 0, 25)
+	for idx := m.TradeCount; idx >= start; idx-- {
+		if pda, derr := solana.DerivePositionPDA(progID, mPk, idx); derr == nil {
+			pubkeys = append(pubkeys, solana.Base58Encode(pda[:]))
+		}
+		if idx == 0 {
+			break
+		}
+	}
+	accs, err := s.sol.GetMultipleAccounts(r.Context(), pubkeys)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"trades": []any{}})
+		return
+	}
+	trades := make([]*solana.PositionAccount, 0, len(accs))
+	for _, a := range accs {
+		if p, decErr := solana.DecodePositionAccount(a.Pubkey, a.Data); decErr == nil {
+			trades = append(trades, p)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trades": trades})
+}
+
+func (s *Server) handleOwnerBalance(w http.ResponseWriter, r *http.Request) {
+	ownerStr := r.PathValue("owner")
+	ownerPk, err := solana.DecodePubkey(ownerStr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid wallet address")
+		return
+	}
+	lamports, _ := s.sol.GetBalance(r.Context(), ownerStr)
+	var usdcMicro uint64
+	if mintPk, mErr := solana.DecodePubkey(s.cfg.UsdcMint); mErr == nil {
+		if ata, aErr := solana.DeriveAssociatedTokenAddress(ownerPk, mintPk); aErr == nil {
+			usdcMicro, _ = s.sol.GetTokenBalance(r.Context(), solana.Base58Encode(ata[:]))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"solLamports": lamports,
+		"usdcMicro":   usdcMicro,
+	})
 }
 
 type quoteRequest struct {

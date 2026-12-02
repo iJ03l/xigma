@@ -2,6 +2,7 @@
 
 import { Buffer } from "buffer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import {
   computeCurveGainLoss,
@@ -37,7 +38,13 @@ interface QuoteResponse {
 
 type DirectionMode = "higher" | "tighter" | "lower";
 
-export function CurveTrader({ market }: { market: MarketDTO }) {
+export function CurveTrader({
+  market,
+  onTradeSuccess,
+}: {
+  market: MarketDTO;
+  onTradeSuccess?: () => void;
+}) {
   const { address, signTransaction } = useWallet();
   const [toMu, setToMu] = useState<number>(market.mu);
   const [toSigma, setToSigma] = useState<number>(market.sigma);
@@ -301,6 +308,7 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
       const signed = await signTransaction(tx);
       const sig = await getConnection().sendRawTransaction(signed.serialize());
       setTxSig(sig);
+      onTradeSuccess?.();
     } catch (e) {
       setTxErr(e instanceof Error ? e.message : "Trade transaction failed");
     } finally {
@@ -648,16 +656,21 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
             </div>
           )}
           {txSig && (
-            <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 break-all">
-              Trade placed!{" "}
-              <a
-                href={`https://explorer.solana.com/tx/${txSig}?cluster=devnet`}
-                target="_blank"
-                rel="noreferrer"
-                className="underline font-semibold"
-              >
-                View receipt ↗
-              </a>
+            <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-1.5 break-all">
+              <div>Trade placed!</div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Link href="/positions" className="underline font-semibold text-teal-800">
+                  View in Dashboard →
+                </Link>
+                <a
+                  href={`https://explorer.solana.com/tx/${txSig}?cluster=devnet`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline font-medium text-emerald-700"
+                >
+                  Receipt ↗
+                </a>
+              </div>
             </div>
           )}
         </div>

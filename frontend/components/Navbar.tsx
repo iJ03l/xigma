@@ -43,7 +43,7 @@ export function Navbar() {
               href="/positions"
               className="px-3.5 py-1.5 rounded-full text-sm font-medium text-slate-700 hover:bg-white hover:text-teal-700 hover:shadow-xs transition-all"
             >
-              My Trades
+              Dashboard
             </Link>
           </nav>
         </div>
@@ -51,10 +51,13 @@ export function Navbar() {
         <div className="flex items-center gap-2.5">
           {address ? (
             <div className="flex items-center gap-2">
-              <span className="text-xs px-3 py-1.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 font-mono font-medium">
+              <Link
+                href="/positions"
+                className="text-xs px-3 py-1.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 hover:bg-teal-100 font-mono font-medium transition-colors"
+              >
                 {mode === "burner" ? "Burner · " : ""}
                 {shortAddress(address)}
-              </span>
+              </Link>
               <button
                 onClick={disconnect}
                 className="text-xs font-medium px-3 py-1.5 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
@@ -80,6 +83,21 @@ export function Navbar() {
           )}
         </div>
       </div>
+      {/* Mobile navigation */}
+      <nav className="flex md:hidden items-center gap-1.5 px-4 pb-2.5 overflow-x-auto text-xs font-medium">
+        <Link href="/" className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 shrink-0">
+          Markets
+        </Link>
+        <Link href="/positions" className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 shrink-0">
+          Dashboard
+        </Link>
+        <Link href="/faucet" className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 shrink-0">
+          Free USDC
+        </Link>
+        <Link href="/compare" className="px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 shrink-0">
+          Compare
+        </Link>
+      </nav>
     </header>
   );
 }

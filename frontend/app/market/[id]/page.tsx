@@ -27,6 +27,8 @@ export default function MarketDetailPage() {
   const [market, setMarket] = useState<MarketDTO | null>(null);
   const [pythPrice, setPythPrice] = useState<string | null>(null);
   const [positions, setPositions] = useState<PositionDTO[]>([]);
+  const [marketTrades, setMarketTrades] = useState<PositionDTO[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const [priceUpdatePubkey, setPriceUpdatePubkey] = useState("");
   const [adminValue, setAdminValue] = useState("");
@@ -47,7 +49,14 @@ export default function MarketDetailPage() {
         setMarket(found ? enrichMarket(found) : fallback);
       })
       .catch(() => setMarket(fallback));
-  }, [params.id]);
+
+    fetch(`/api/markets/${params.id}/trades`)
+      .then((r) => r.json())
+      .then((d: { trades?: PositionDTO[] }) => {
+        setMarketTrades(d.trades ?? []);
+      })
+      .catch(() => setMarketTrades([]));
+  }, [params.id, refreshTick]);
 
   useEffect(() => {
     if (!address || !market) return;
@@ -57,7 +66,7 @@ export default function MarketDetailPage() {
         setPositions((d.positions ?? []).filter((p) => p.market === market.pubkey));
       })
       .catch(() => setPositions([]));
-  }, [address, market]);
+  }, [address, market, refreshTick]);
 
   useEffect(() => {
     if (!market?.pythFeedId || /^0+$/.test(market.pythFeedId)) return;
@@ -183,7 +192,61 @@ export default function MarketDetailPage() {
         </div>
       </div>
 
-      <CurveTrader market={market} />
+      <CurveTrader
+        market={market}
+        onTradeSuccess={() => {
+          setTimeout(() => setRefreshTick((t) => t + 1), 1500);
+        }}
+      />
+
+      {/* Recent Trades / Market History */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Recent Trades</h2>
+            <p className="text-xs text-slate-500">
+              Latest forecasts placed on this market.
+            </p>
+          </div>
+          <Link href="/positions" className="text-xs font-semibold text-teal-700 hover:underline">
+            View My Dashboard →
+          </Link>
+        </div>
+        {marketTrades.length === 0 ? (
+          <div className="text-xs text-slate-500">No trades placed on this market yet. Be the first!</div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {marketTrades.map((t) => {
+              const isMine = address && t.owner === address;
+              return (
+                <div key={t.pubkey} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-slate-600">
+                      {t.owner.slice(0, 4)}...{t.owner.slice(-4)}
+                    </span>
+                    {isMine && (
+                      <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 font-semibold">
+                        You
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <span className="text-slate-500">
+                      {formatOutcome(t.fromMu, scaleMode, unit)} →{" "}
+                      <strong className="font-mono text-teal-700">
+                        {formatOutcome(t.toMu, scaleMode, unit)}
+                      </strong>
+                    </span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      ${formatUsd(t.collateral)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Resolution & Payouts */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">

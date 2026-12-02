@@ -11,6 +11,8 @@ export default function PositionsPage() {
   const { address, signTransaction } = useWallet();
   const [positions, setPositions] = useState<PositionDTO[]>([]);
   const [marketsMap, setMarketsMap] = useState<Record<string, MarketDTO>>({});
+  const [usdcMicro, setUsdcMicro] = useState<number>(0);
+  const [solLamports, setSolLamports] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -30,13 +32,26 @@ export default function PositionsPage() {
   useEffect(() => {
     if (!address) {
       setPositions([]);
+      setUsdcMicro(0);
+      setSolLamports(0);
       return;
     }
     setLoading(true);
-    fetch(`/api/positions/${address}`)
-      .then((r) => r.json())
-      .then((d: { positions?: PositionDTO[] }) => setPositions(d.positions ?? []))
-      .catch(() => setPositions([]))
+    Promise.all([
+      fetch(`/api/positions/${address}`).then((r) => r.json()) as Promise<{ positions?: PositionDTO[] }>,
+      fetch(`/api/balance/${address}`).then((r) => r.json()) as Promise<{
+        usdcMicro?: number;
+        solLamports?: number;
+      }>,
+    ])
+      .then(([posRes, balRes]) => {
+        setPositions(posRes.positions ?? []);
+        setUsdcMicro(balRes.usdcMicro ?? 0);
+        setSolLamports(balRes.solLamports ?? 0);
+      })
+      .catch(() => {
+        setPositions([]);
+      })
       .finally(() => setLoading(false));
   }, [address]);
 
@@ -54,7 +69,7 @@ export default function PositionsPage() {
       });
       const signed = await signTransaction(tx);
       const sig = await getConnection().sendRawTransaction(signed.serialize());
-      setMsg(`Claimed position #${pos.index}! Tx: ${sig}`);
+      setMsg(`Payout claimed! Transaction: ${sig}`);
       setPositions((prev) =>
         prev.map((p) => (p.pubkey === pos.pubkey ? { ...p, claimed: true } : p))
       );
@@ -65,14 +80,55 @@ export default function PositionsPage() {
     }
   };
 
+  const totalStakedMicro = positions.reduce((acc, p) => acc + p.collateral, 0);
+  const openCount = positions.filter((p) => !p.claimed).length;
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">My Trades</h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Your active and settled forecasts.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Dashboard & Trade History</h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Your wallet balance, active forecasts, and trade history.
+          </p>
+        </div>
+        <Link
+          href="/"
+          className="px-4 py-2 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs transition-colors"
+        >
+          Browse Markets →
+        </Link>
       </div>
+
+      {address && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+            <div className="text-xs font-medium text-slate-500">Available Test USDC</div>
+            <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
+              ${formatUsd(usdcMicro)}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1">
+              {(solLamports / 1_000_000_000).toFixed(4)} test SOL for gas
+            </div>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+            <div className="text-xs font-medium text-slate-500">Total Staked</div>
+            <div className="text-2xl font-bold font-mono text-teal-700 mt-1">
+              ${formatUsd(totalStakedMicro)}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1">Across {positions.length} trades</div>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+            <div className="text-xs font-medium text-slate-500">Open Positions</div>
+            <div className="text-2xl font-bold font-mono text-slate-900 mt-1">{openCount}</div>
+            <div className="text-[11px] text-slate-400 mt-1">
+              <Link href="/faucet" className="text-teal-700 hover:underline">
+                Need more test USDC? →
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {msg && (
         <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 break-all">
@@ -87,10 +143,10 @@ export default function PositionsPage() {
 
       {!address ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-          Connect your wallet in the top bar to see your trades.
+          Connect your wallet or click <strong>Devnet Burner</strong> in the top bar to view your dashboard.
         </div>
       ) : loading ? (
-        <div className="text-sm text-slate-500">Loading your trades...</div>
+        <div className="text-sm text-slate-500">Loading your dashboard...</div>
       ) : positions.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
           You have not placed any trades yet.{" "}
@@ -112,7 +168,7 @@ export default function PositionsPage() {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800">
-                    {p.kind === "lp" ? "Liquidity" : `Forecast #${p.index + 1}`}
+                    {p.kind === "lp" ? "Liquidity" : `Forecast #${p.index}`}
                   </span>
                   <span className="text-xs font-medium text-slate-500">
                     {p.claimed ? "Claimed" : market?.status === "resolved" ? "Ready to Claim" : "Open"}

@@ -38,6 +38,17 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (p?.publicKey) {
       setAddress(p.publicKey.toBase58());
       setMode("browser");
+      return;
+    }
+    try {
+      if (localStorage.getItem("xigma_wallet_mode") === "burner") {
+        const kp = getOrCreateBurnerKeypair();
+        setBurnerKeypair(kp);
+        setAddress(kp.publicKey.toBase58());
+        setMode("burner");
+      }
+    } catch {
+      // ignore storage errors
     }
   }, []);
 
@@ -69,6 +80,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       setBurnerKeypair(kp);
       setAddress(pk);
       setMode("burner");
+      try {
+        localStorage.setItem("xigma_wallet_mode", "burner");
+      } catch {
+        // ignore
+      }
       fundWalletOnce(pk);
       return;
     }
@@ -76,6 +92,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setProvider(p);
     setAddress(res.publicKey.toBase58());
     setMode("browser");
+    try {
+      localStorage.setItem("xigma_wallet_mode", "browser");
+    } catch {
+      // ignore
+    }
   }, [fundWalletOnce]);
 
   const useBurner = useCallback(() => {
@@ -84,12 +105,22 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setBurnerKeypair(kp);
     setAddress(pk);
     setMode("burner");
+    try {
+      localStorage.setItem("xigma_wallet_mode", "burner");
+    } catch {
+      // ignore
+    }
     fundWalletOnce(pk);
   }, [fundWalletOnce]);
 
   const disconnect = useCallback(() => {
     if (mode === "browser" && provider) {
       void provider.disconnect();
+    }
+    try {
+      localStorage.removeItem("xigma_wallet_mode");
+    } catch {
+      // ignore
     }
     setAddress(null);
     setMode(null);
