@@ -301,8 +301,8 @@ func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
 			em.LadderType = mt.LadderType
 			em.ResolvedValue = mt.ResolvedValue
 			em.ResolveTx = mt.ResolveTx
-			// Skip old settled 5-min markets so the homepage stays clean
-			if mt.MarketKind == "5min" && (m.Status == "resolved" || mt.ResolveTx != "") {
+			// Skip old settled 5-min markets on homepage, but return them when ?includeSettled=1 (Dashboard)
+			if r.URL.Query().Get("includeSettled") != "1" && mt.MarketKind == "5min" && (m.Status == "resolved" || mt.ResolveTx != "") {
 				continue
 			}
 		}

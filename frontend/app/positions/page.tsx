@@ -20,7 +20,7 @@ export default function PositionsPage() {
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/markets")
+    fetch("/api/markets?includeSettled=1")
       .then((r) => r.json())
       .then((d: { markets?: MarketDTO[] }) => {
         const map: Record<string, MarketDTO> = {};

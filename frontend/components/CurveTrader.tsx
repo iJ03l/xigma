@@ -576,7 +576,10 @@ export function CurveTrader({
                 />
               </div>
               <div className="grid grid-cols-4 gap-1.5 mt-2">
-                {[10, 25, 50, 100].map((amt) => (
+                {(market.maxPositionCollateral <= 30_000_000
+                  ? [5, 10, 15, 25]
+                  : [10, 25, 50, 100]
+                ).map((amt) => (
                   <button
                     key={amt}
                     type="button"
