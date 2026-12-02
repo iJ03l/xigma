@@ -506,6 +506,50 @@ export function CurveTrader({
             />
           </div>
         </div>
+
+        {/* Plain-English Outcome Explainer under the curve */}
+        <div className="mt-5 pt-5 border-t border-slate-100 space-y-2.5">
+          <div className="text-xs font-semibold text-slate-900">How Your Bet Pays Out</div>
+          {hasMoved ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/70 p-3.5 space-y-1">
+                <div className="font-semibold text-emerald-800">Spot On</div>
+                <p className="text-slate-600 leading-relaxed">
+                  Lands near{" "}
+                  <strong className="font-mono text-slate-900">
+                    {formatOutcome(curveStats.bestX, scaleMode, unit)}
+                  </strong>
+                  : you get up to{" "}
+                  <strong className="font-mono text-emerald-700">${formatUsd(maxPayoutMicro)}</strong> back (
+                  <strong className="font-mono text-emerald-700">+${formatUsd(maxProfitMicro)}</strong> profit).
+                </p>
+              </div>
+              <div className="rounded-xl bg-teal-50/60 border border-teal-200/70 p-3.5 space-y-1">
+                <div className="font-semibold text-teal-800">Close, Not Exact</div>
+                <p className="text-slate-600 leading-relaxed">
+                  Unlike Yes/No bets where being slightly off loses 100%, you get a{" "}
+                  <strong className="text-slate-900">partial refund</strong> based on how close you land.
+                </p>
+              </div>
+              <div className="rounded-xl bg-rose-50/60 border border-rose-200/70 p-3.5 space-y-1">
+                <div className="font-semibold text-rose-800">Way Off</div>
+                <p className="text-slate-600 leading-relaxed">
+                  Even near{" "}
+                  <strong className="font-mono text-slate-900">
+                    {formatOutcome(curveStats.worstX, scaleMode, unit)}
+                  </strong>
+                  , your max loss is strictly capped at{" "}
+                  <strong className="font-mono text-slate-900">${formatUsd(stakeMicro)}</strong>.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Pick a direction and dollar amount (or drag the curve) to see your exact win zone, partial-refund
+              cushion, and capped max loss.
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Right Column: Trade Ticket */}
@@ -635,42 +679,6 @@ export function CurveTrader({
                 </strong>
                 .
               </div>
-            )}
-          </div>
-
-          {/* Plain-English Outcome Explainer */}
-          <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-4 space-y-2 text-xs text-slate-600">
-            <div className="font-semibold text-slate-900">How Your Bet Pays Out</div>
-            {hasMoved ? (
-              <ul className="space-y-1.5 leading-relaxed">
-                <li>
-                  <span className="font-semibold text-emerald-700">Spot on:</span> If it finishes near{" "}
-                  <strong className="font-mono text-slate-900">
-                    {formatOutcome(curveStats.bestX, scaleMode, unit)}
-                  </strong>
-                  , you get up to{" "}
-                  <strong className="font-mono text-emerald-700">${formatUsd(maxPayoutMicro)}</strong> back (
-                  <strong className="font-mono text-emerald-700">+${formatUsd(maxProfitMicro)}</strong> profit).
-                </li>
-                <li>
-                  <span className="font-semibold text-teal-700">Close, not exact:</span> Unlike Yes/No bets where
-                  being slightly off loses 100%, you get a{" "}
-                  <strong className="text-slate-900">partial refund</strong> based on how close you land.
-                </li>
-                <li>
-                  <span className="font-semibold text-rose-700">Way off:</span> Even if it lands near{" "}
-                  <strong className="font-mono text-slate-900">
-                    {formatOutcome(curveStats.worstX, scaleMode, unit)}
-                  </strong>
-                  , your max loss is capped at{" "}
-                  <strong className="font-mono text-slate-900">${formatUsd(stakeMicro)}</strong>.
-                </li>
-              </ul>
-            ) : (
-              <p className="leading-relaxed">
-                Pick a direction and dollar amount (or drag the curve) to see your exact win zone, partial-refund
-                cushion, and capped max loss.
-              </p>
             )}
           </div>
 
