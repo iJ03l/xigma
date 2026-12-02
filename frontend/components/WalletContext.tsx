@@ -2,12 +2,19 @@
 
 import { Buffer } from "buffer";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import type { Wallet, WalletAccount } from "@wallet-standard/app";
 import { Keypair, Transaction } from "@solana/web3.js";
 import {
-  detectBrowserWallet,
+  connectStandardWallet,
+  disconnectStandardWallet,
+  discoverSolanaWallets,
   getOrCreateBurnerKeypair,
-  type SolanaProvider,
+  signWithStandardWallet,
+  subscribeWallets,
+  type DiscoveredWallet,
+  type LegacySolanaProvider,
 } from "../lib/wallet";
+import { WalletModal } from "./WalletModal";
 
 if (typeof globalThis !== "undefined" && !globalThis.Buffer) {
   globalThis.Buffer = Buffer;
@@ -15,10 +22,13 @@ if (typeof globalThis !== "undefined" && !globalThis.Buffer) {
 
 interface WalletCtx {
   address: string | null;
-  mode: "browser" | "burner" | null;
-  burnerKeypair: Keypair | null;
-  provider: SolanaProvider | null;
-  connectBrowser: () => Promise<void>;
+  walletName: string | null;
+  mode: "standard" | "legacy" | "burner" | null;
+  availableWallets: DiscoveredWallet[];
+  modalOpen: boolean;
+  openModal: () => void;
+  closeModal: () => void;
+  connectWallet: (wallet: DiscoveredWallet) => Promise<void>;
   useBurner: () => void;
   disconnect: () => void;
   signTransaction: (tx: Transaction) => Promise<Transaction>;
@@ -28,29 +38,13 @@ const Context = createContext<WalletCtx | null>(null);
 
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [address, setAddress] = useState<string | null>(null);
-  const [mode, setMode] = useState<"browser" | "burner" | null>(null);
+  const [walletName, setWalletName] = useState<string | null>(null);
+  const [mode, setMode] = useState<"standard" | "legacy" | "burner" | null>(null);
+  const [availableWallets, setAvailableWallets] = useState<DiscoveredWallet[]>([]);
+  const [stdWallet, setStdWallet] = useState<{ wallet: Wallet; account: WalletAccount } | null>(null);
+  const [legacyProvider, setLegacyProvider] = useState<LegacySolanaProvider | null>(null);
   const [burnerKeypair, setBurnerKeypair] = useState<Keypair | null>(null);
-  const [provider, setProvider] = useState<SolanaProvider | null>(null);
-
-  useEffect(() => {
-    const p = detectBrowserWallet();
-    setProvider(p);
-    if (p?.publicKey) {
-      setAddress(p.publicKey.toBase58());
-      setMode("browser");
-      return;
-    }
-    try {
-      if (localStorage.getItem("xigma_wallet_mode") === "burner") {
-        const kp = getOrCreateBurnerKeypair();
-        setBurnerKeypair(kp);
-        setAddress(kp.publicKey.toBase58());
-        setMode("burner");
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const [modalOpen, setModalOpen] = useState(false);
 
   const fundWalletOnce = useCallback((pubkey: string) => {
     try {
@@ -72,41 +66,114 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const connectBrowser = useCallback(async () => {
-    const p = detectBrowserWallet();
-    if (!p) {
-      const kp = getOrCreateBurnerKeypair();
-      const pk = kp.publicKey.toBase58();
-      setBurnerKeypair(kp);
-      setAddress(pk);
-      setMode("burner");
-      try {
-        localStorage.setItem("xigma_wallet_mode", "burner");
-      } catch {
-        // ignore
-      }
-      fundWalletOnce(pk);
-      return;
-    }
-    const res = await p.connect();
-    setProvider(p);
-    setAddress(res.publicKey.toBase58());
-    setMode("browser");
+  // Discover Wallet Standard & legacy wallets dynamically
+  useEffect(() => {
+    const refresh = () => {
+      setAvailableWallets(discoverSolanaWallets());
+    };
+    refresh();
+    const unsub = subscribeWallets(refresh);
+    const t = setTimeout(refresh, 300);
+    return () => {
+      unsub();
+      clearTimeout(t);
+    };
+  }, []);
+
+  // Restore saved wallet session on load
+  useEffect(() => {
+    let savedMode: string | null = null;
+    let savedName: string | null = null;
     try {
-      localStorage.setItem("xigma_wallet_mode", "browser");
+      savedMode = localStorage.getItem("xigma_wallet_mode");
+      savedName = localStorage.getItem("xigma_wallet_name");
     } catch {
       // ignore
     }
-  }, [fundWalletOnce]);
+
+    if (savedMode === "burner") {
+      const kp = getOrCreateBurnerKeypair();
+      setBurnerKeypair(kp);
+      setAddress(kp.publicKey.toBase58());
+      setWalletName("Devnet Burner");
+      setMode("burner");
+      return;
+    }
+
+    if ((savedMode === "standard" || savedMode === "legacy") && savedName && availableWallets.length > 0) {
+      const match = availableWallets.find((w) => w.name === savedName);
+      if (match?.standardWallet) {
+        connectStandardWallet(match.standardWallet, true)
+          .then(({ account, address: addr }) => {
+            setStdWallet({ wallet: match.standardWallet!, account });
+            setAddress(addr);
+            setWalletName(match.name);
+            setMode("standard");
+          })
+          .catch(() => {});
+      } else if (match?.legacyProvider) {
+        match.legacyProvider
+          .connect({ onlyIfTrusted: true })
+          .then((res) => {
+            setLegacyProvider(match.legacyProvider!);
+            setAddress(res.publicKey.toBase58());
+            setWalletName(match.name);
+            setMode("legacy");
+          })
+          .catch(() => {});
+      }
+    }
+  }, [availableWallets]);
+
+  const connectWallet = useCallback(async (w: DiscoveredWallet) => {
+    if (w.standardWallet) {
+      const { account, address: addr } = await connectStandardWallet(w.standardWallet, false);
+      setStdWallet({ wallet: w.standardWallet, account });
+      setLegacyProvider(null);
+      setBurnerKeypair(null);
+      setAddress(addr);
+      setWalletName(w.name);
+      setMode("standard");
+      setModalOpen(false);
+      try {
+        localStorage.setItem("xigma_wallet_mode", "standard");
+        localStorage.setItem("xigma_wallet_name", w.name);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (w.legacyProvider) {
+      const res = await w.legacyProvider.connect();
+      setLegacyProvider(w.legacyProvider);
+      setStdWallet(null);
+      setBurnerKeypair(null);
+      setAddress(res.publicKey.toBase58());
+      setWalletName(w.name);
+      setMode("legacy");
+      setModalOpen(false);
+      try {
+        localStorage.setItem("xigma_wallet_mode", "legacy");
+        localStorage.setItem("xigma_wallet_name", w.name);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const useBurner = useCallback(() => {
     const kp = getOrCreateBurnerKeypair();
     const pk = kp.publicKey.toBase58();
     setBurnerKeypair(kp);
+    setStdWallet(null);
+    setLegacyProvider(null);
     setAddress(pk);
+    setWalletName("Devnet Burner");
     setMode("burner");
+    setModalOpen(false);
     try {
       localStorage.setItem("xigma_wallet_mode", "burner");
+      localStorage.setItem("xigma_wallet_name", "Devnet Burner");
     } catch {
       // ignore
     }
@@ -114,46 +181,60 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [fundWalletOnce]);
 
   const disconnect = useCallback(() => {
-    if (mode === "browser" && provider) {
-      void provider.disconnect();
+    if (mode === "standard" && stdWallet) {
+      void disconnectStandardWallet(stdWallet.wallet).catch(() => {});
+    } else if (mode === "legacy" && legacyProvider) {
+      void legacyProvider.disconnect().catch(() => {});
     }
     try {
       localStorage.removeItem("xigma_wallet_mode");
+      localStorage.removeItem("xigma_wallet_name");
     } catch {
       // ignore
     }
+    setStdWallet(null);
+    setLegacyProvider(null);
+    setBurnerKeypair(null);
     setAddress(null);
+    setWalletName(null);
     setMode(null);
-  }, [mode, provider]);
+  }, [mode, stdWallet, legacyProvider]);
 
   const signTransaction = useCallback(
     async (tx: Transaction): Promise<Transaction> => {
+      if (mode === "standard" && stdWallet) {
+        return signWithStandardWallet(stdWallet.wallet, stdWallet.account, tx);
+      }
+      if (mode === "legacy" && legacyProvider) {
+        return legacyProvider.signTransaction(tx);
+      }
       if (mode === "burner" && burnerKeypair) {
         tx.partialSign(burnerKeypair);
         return tx;
       }
-      if (mode === "browser" && provider) {
-        return provider.signTransaction(tx);
-      }
       throw new Error("No wallet connected");
     },
-    [mode, burnerKeypair, provider]
+    [mode, stdWallet, legacyProvider, burnerKeypair]
   );
 
   return (
     <Context.Provider
       value={{
         address,
+        walletName,
         mode,
-        burnerKeypair,
-        provider,
-        connectBrowser,
+        availableWallets,
+        modalOpen,
+        openModal: () => setModalOpen(true),
+        closeModal: () => setModalOpen(false),
+        connectWallet,
         useBurner,
         disconnect,
         signTransaction,
       }}
     >
       {children}
+      <WalletModal />
     </Context.Provider>
   );
 }

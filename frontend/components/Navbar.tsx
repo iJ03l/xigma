@@ -24,7 +24,7 @@ const NAV_ITEMS = [
 
 export function Navbar() {
   const pathname = usePathname();
-  const { address, mode, connectBrowser, useBurner, disconnect } = useWallet();
+  const { address, mode, openModal, disconnect } = useWallet();
 
   return (
     <>
@@ -88,22 +88,13 @@ export function Navbar() {
                 </button>
               </>
             ) : (
-              <>
-                <button
-                  onClick={() => void connectBrowser()}
-                  className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-teal-600 hover:bg-teal-700 text-white shadow-xs transition-colors cursor-pointer"
-                >
-                  <Wallet className="w-3.5 h-3.5" />
-                  <span>Connect</span>
-                </button>
-                <button
-                  onClick={useBurner}
-                  className="flex items-center gap-1 text-xs sm:text-sm font-medium px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
-                >
-                  <Zap className="w-3.5 h-3.5 text-teal-600" />
-                  <span>Burner</span>
-                </button>
-              </>
+              <button
+                onClick={openModal}
+                className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold px-3.5 sm:px-4 py-2 rounded-full bg-teal-600 hover:bg-teal-700 text-white shadow-xs transition-colors cursor-pointer"
+              >
+                <Wallet className="w-3.5 h-3.5" />
+                <span>Connect Wallet</span>
+              </button>
             )}
           </div>
         </div>

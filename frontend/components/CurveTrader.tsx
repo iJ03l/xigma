@@ -52,7 +52,7 @@ export function CurveTrader({
   market: MarketDTO;
   onTradeSuccess?: () => void;
 }) {
-  const { address, signTransaction } = useWallet();
+  const { address, signTransaction, openModal } = useWallet();
   const [toMu, setToMu] = useState<number>(market.mu);
   const [toSigma, setToSigma] = useState<number>(market.sigma);
   const [direction, setDirection] = useState<DirectionMode>("higher");
@@ -701,8 +701,14 @@ export function CurveTrader({
         </div>
 
         <button
-          disabled={!address || !hasMoved || submitting || market.status !== "active" || market.paused}
-          onClick={() => void handleSubmitTrade()}
+          disabled={Boolean(address) && (!hasMoved || submitting || market.status !== "active" || market.paused)}
+          onClick={() => {
+            if (!address) {
+              openModal();
+              return;
+            }
+            void handleSubmitTrade();
+          }}
           className="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white shadow-xs transition-colors cursor-pointer"
         >
           {!address
