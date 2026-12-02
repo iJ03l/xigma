@@ -566,6 +566,204 @@ func BuildSignedAdminResolveTx(
 	return base64.StdEncoding.EncodeToString(tx.Bytes()), nil
 }
 
+const (
+	RentSysvarID    = "SysvarRent111111111111111111111111111111111"
+	ComputeBudgetID = "ComputeBudget111111111111111111111111111111"
+)
+
+func writeI128FP(buf []byte, val float64) {
+	// Convert float64 to signed I80F48 (val * 2^48) in 16-byte little-endian two's complement
+	scaled := math.Round(val * I80F48Scale)
+	neg := scaled < 0
+	if neg {
+		scaled = -scaled
+	}
+	hi := uint64(math.Floor(scaled / math.Ldexp(1.0, 64)))
+	lo := uint64(scaled - float64(hi)*math.Ldexp(1.0, 64))
+	if neg {
+		lo = ^lo + 1
+		hi = ^hi
+		if lo == 0 {
+			hi++
+		}
+	}
+	binary.LittleEndian.PutUint64(buf[0:8], lo)
+	binary.LittleEndian.PutUint64(buf[8:16], hi)
+}
+
+type InitMarketTxParams struct {
+	MarketID              uint64
+	ExpiryUnix            int64
+	B0Micro               uint64
+	Mu0                   float64
+	Sigma0                float64
+	Gamma                 float64
+	FeeRate               float64
+	MaxPositionCollateral uint64
+	MaxMarketVault        uint64
+	ScaleMode             uint8 // 0 = Log, 1 = Linear
+	Category              uint8 // 0 = Crypto, 1 = Political, 2 = Macro, 3 = Other
+}
+
+// BuildSignedInitMarketTx builds & signs a Solana transaction that creates a new Xigma Market PDA
+// with a 400,000 CU compute budget so the Cloudflare Cron can auto-roll 5-minute markets.
+func BuildSignedInitMarketTx(
+	authorityKey ed25519.PrivateKey,
+	programID [32]byte,
+	usdcMint [32]byte,
+	p InitMarketTxParams,
+	recentBlockhash [32]byte,
+) (string, [32]byte, error) {
+	if len(authorityKey) != ed25519.PrivateKeySize {
+		return "", [32]byte{}, errors.New("invalid ed25519 private key length")
+	}
+	var authority [32]byte
+	copy(authority[:], authorityKey.Public().(ed25519.PublicKey))
+
+	marketPda, err := DeriveMarketPDA(programID, authority, p.MarketID)
+	if err != nil {
+		return "", [32]byte{}, err
+	}
+	vaultPda, _, err := FindProgramAddress([][]byte{[]byte("vault"), marketPda[:]}, programID)
+	if err != nil {
+		return "", [32]byte{}, err
+	}
+	lpPosPda, err := DerivePositionPDA(programID, marketPda, 0)
+	if err != nil {
+		return "", [32]byte{}, err
+	}
+	authUsdc, err := DeriveAssociatedTokenAddress(authority, usdcMint)
+	if err != nil {
+		return "", [32]byte{}, err
+	}
+
+	sysProg, _ := DecodePubkey(SystemProgramID)
+	tokProg, _ := DecodePubkey(TokenProgramID)
+	rentSys, _ := DecodePubkey(RentSysvarID)
+	cbProg, _ := DecodePubkey(ComputeBudgetID)
+
+	// Instruction 1: ComputeBudget SetComputeUnitLimit(400_000) -> [2, u32 LE]
+	cbData := make([]byte, 5)
+	cbData[0] = 2
+	binary.LittleEndian.PutUint32(cbData[1:5], 400_000)
+	ixCB := Instruction{ProgramID: cbProg, Data: cbData}
+
+	// Instruction 2: Anchor init_market (146 bytes)
+	discSum := sha256.Sum256([]byte("global:init_market"))
+	initData := make([]byte, 146)
+	copy(initData[0:8], discSum[:8])
+	binary.LittleEndian.PutUint64(initData[8:16], p.MarketID)
+	// [16:48] pyth_feed_id = zeros
+	binary.LittleEndian.PutUint64(initData[48:56], uint64(p.ExpiryUnix))
+	binary.LittleEndian.PutUint64(initData[56:64], p.B0Micro)
+	writeI128FP(initData[64:80], p.Mu0)
+	writeI128FP(initData[80:96], p.Sigma0)
+	writeI128FP(initData[96:112], p.Gamma)
+	writeI128FP(initData[112:128], p.FeeRate)
+	binary.LittleEndian.PutUint64(initData[128:136], p.MaxPositionCollateral)
+	binary.LittleEndian.PutUint64(initData[136:144], p.MaxMarketVault)
+	initData[144] = p.ScaleMode
+	initData[145] = p.Category
+
+	ixInit := Instruction{
+		ProgramID: programID,
+		Accounts: []AccountMeta{
+			{Pubkey: authority, IsSigner: true, IsWritable: true},
+			{Pubkey: usdcMint, IsSigner: false, IsWritable: false},
+			{Pubkey: authUsdc, IsSigner: false, IsWritable: true},
+			{Pubkey: marketPda, IsSigner: false, IsWritable: true},
+			{Pubkey: vaultPda, IsSigner: false, IsWritable: true},
+			{Pubkey: lpPosPda, IsSigner: false, IsWritable: true},
+			{Pubkey: tokProg, IsSigner: false, IsWritable: false},
+			{Pubkey: sysProg, IsSigner: false, IsWritable: false},
+			{Pubkey: rentSys, IsSigner: false, IsWritable: false},
+		},
+		Data: initData,
+	}
+
+	ixs := []Instruction{ixCB, ixInit}
+
+	type accState struct {
+		pk       [32]byte
+		signer   bool
+		writable bool
+	}
+	accMap := map[[32]byte]*accState{}
+	var order [][32]byte
+	addAcc := func(pk [32]byte, signer, writable bool) {
+		if cur, ok := accMap[pk]; ok {
+			cur.signer = cur.signer || signer
+			cur.writable = cur.writable || writable
+			return
+		}
+		accMap[pk] = &accState{pk: pk, signer: signer, writable: writable}
+		order = append(order, pk)
+	}
+	addAcc(authority, true, true)
+	for _, ix := range ixs {
+		for _, m := range ix.Accounts {
+			addAcc(m.Pubkey, m.IsSigner, m.IsWritable)
+		}
+		addAcc(ix.ProgramID, false, false)
+	}
+
+	var sigW, sigRO, nsW, nsRO [][32]byte
+	for _, pk := range order {
+		st := accMap[pk]
+		switch {
+		case st.signer && st.writable:
+			sigW = append(sigW, pk)
+		case st.signer && !st.writable:
+			sigRO = append(sigRO, pk)
+		case !st.signer && st.writable:
+			nsW = append(nsW, pk)
+		default:
+			nsRO = append(nsRO, pk)
+		}
+	}
+	accounts := make([][32]byte, 0, len(order))
+	accounts = append(accounts, sigW...)
+	accounts = append(accounts, sigRO...)
+	accounts = append(accounts, nsW...)
+	accounts = append(accounts, nsRO...)
+
+	idxOf := make(map[[32]byte]byte, len(accounts))
+	for i, pk := range accounts {
+		idxOf[pk] = byte(i)
+	}
+
+	var msg bytes.Buffer
+	msg.WriteByte(byte(len(sigW) + len(sigRO)))
+	msg.WriteByte(byte(len(sigRO)))
+	msg.WriteByte(byte(len(nsRO)))
+	appendCompactU16(&msg, len(accounts))
+	for _, pk := range accounts {
+		msg.Write(pk[:])
+	}
+	msg.Write(recentBlockhash[:])
+
+	appendCompactU16(&msg, len(ixs))
+	for _, ix := range ixs {
+		msg.WriteByte(idxOf[ix.ProgramID])
+		appendCompactU16(&msg, len(ix.Accounts))
+		for _, m := range ix.Accounts {
+			msg.WriteByte(idxOf[m.Pubkey])
+		}
+		appendCompactU16(&msg, len(ix.Data))
+		msg.Write(ix.Data)
+	}
+
+	msgBytes := msg.Bytes()
+	sig := ed25519.Sign(authorityKey, msgBytes)
+
+	var tx bytes.Buffer
+	appendCompactU16(&tx, 1)
+	tx.Write(sig)
+	tx.Write(msgBytes)
+
+	return base64.StdEncoding.EncodeToString(tx.Bytes()), marketPda, nil
+}
+
 // ============================================================================
 // Minimal Solana JSON-RPC Client
 // ============================================================================

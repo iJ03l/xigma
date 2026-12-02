@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"sync"
+	"time"
 
 	"github.com/iJ03l/xigma/backend/internal/api"
 	"github.com/syumai/workers-go"
 	"github.com/syumai/workers-go/cloudflare"
+	"github.com/syumai/workers-go/cloudflare/cron"
 	_ "github.com/syumai/workers-go/cloudflare/d1"
 	"github.com/syumai/workers-go/cloudflare/fetch"
 )
@@ -52,7 +54,7 @@ type d1MarketStore struct {
 func (d *d1MarketStore) List(ctx context.Context) ([]api.MarketMeta, error) {
 	rows, err := d.db.QueryContext(
 		ctx,
-		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, resolved_value, resolve_tx FROM polymarket_markets ORDER BY market_id ASC`,
+		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, asset_symbol, lock_seconds, expiry_unix, resolved_value, resolve_tx FROM polymarket_markets ORDER BY market_kind ASC, market_id DESC LIMIT 50`,
 	)
 	if err != nil {
 		return nil, err
@@ -65,7 +67,9 @@ func (d *d1MarketStore) List(ctx context.Context) ([]api.MarketMeta, error) {
 		var resTx sql.NullString
 		if err := rows.Scan(
 			&m.MarketPubkey, &m.MarketID, &m.PolymarketSlug, &m.PolymarketEventID,
-			&m.Title, &m.Category, &m.ScaleMode, &m.Unit, &m.LadderType, &resVal, &resTx,
+			&m.Title, &m.Category, &m.ScaleMode, &m.Unit, &m.LadderType,
+			&m.MarketKind, &m.AssetSymbol, &m.LockSeconds, &m.ExpiryUnix,
+			&resVal, &resTx,
 		); err != nil {
 			return nil, err
 		}
@@ -84,7 +88,7 @@ func (d *d1MarketStore) List(ctx context.Context) ([]api.MarketMeta, error) {
 func (d *d1MarketStore) Get(ctx context.Context, pubkey string) (*api.MarketMeta, error) {
 	row := d.db.QueryRowContext(
 		ctx,
-		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, resolved_value, resolve_tx FROM polymarket_markets WHERE market_pubkey = ?`,
+		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, asset_symbol, lock_seconds, expiry_unix, resolved_value, resolve_tx FROM polymarket_markets WHERE market_pubkey = ?`,
 		pubkey,
 	)
 	var m api.MarketMeta
@@ -92,7 +96,9 @@ func (d *d1MarketStore) Get(ctx context.Context, pubkey string) (*api.MarketMeta
 	var resTx sql.NullString
 	if err := row.Scan(
 		&m.MarketPubkey, &m.MarketID, &m.PolymarketSlug, &m.PolymarketEventID,
-		&m.Title, &m.Category, &m.ScaleMode, &m.Unit, &m.LadderType, &resVal, &resTx,
+		&m.Title, &m.Category, &m.ScaleMode, &m.Unit, &m.LadderType,
+		&m.MarketKind, &m.AssetSymbol, &m.LockSeconds, &m.ExpiryUnix,
+		&resVal, &resTx,
 	); err != nil {
 		return nil, err
 	}
@@ -104,6 +110,17 @@ func (d *d1MarketStore) Get(ctx context.Context, pubkey string) (*api.MarketMeta
 		m.ResolveTx = resTx.String
 	}
 	return &m, nil
+}
+
+func (d *d1MarketStore) Upsert(ctx context.Context, m api.MarketMeta) error {
+	_, err := d.db.ExecContext(
+		ctx,
+		`INSERT OR REPLACE INTO polymarket_markets (market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, asset_symbol, lock_seconds, expiry_unix, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.MarketPubkey, m.MarketID, m.PolymarketSlug, m.PolymarketEventID,
+		m.Title, m.Category, m.ScaleMode, m.Unit, m.LadderType,
+		m.MarketKind, m.AssetSymbol, m.LockSeconds, m.ExpiryUnix, time.Now().Unix(),
+	)
+	return err
 }
 
 func (d *d1MarketStore) MarkResolved(ctx context.Context, pubkey string, val float64, txSig string) error {
@@ -153,5 +170,9 @@ func main() {
 	}
 
 	srv := api.NewServer(cfg, store)
+	cron.ScheduleTaskNonBlock(func(ctx context.Context) error {
+		_, err := srv.RunAutoSettleAndRoll(ctx)
+		return err
+	})
 	workers.Serve(srv.Handler())
 }

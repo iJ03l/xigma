@@ -330,6 +330,20 @@ export function CurveTrader({
   const maxProfitMicro = curveStats.maxProfitMicro;
   const maxPayoutMicro = stakeMicro + maxProfitMicro;
   const multiplier = stakeMicro > 0 ? maxPayoutMicro / stakeMicro : 0;
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    if (!market.lockSeconds && market.marketKind !== "5min") return;
+    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [market.lockSeconds, market.marketKind]);
+
+  const secondsLeft = market.expiry - nowSec;
+  const isLocked =
+    market.status !== "active" ||
+    market.paused ||
+    secondsLeft <= 0 ||
+    (Boolean(market.lockSeconds) && secondsLeft <= (market.lockSeconds ?? 0));
+
   const hasMoved = quote ? quote.collateralMicro > 0 : false;
 
   return (
@@ -701,7 +715,7 @@ export function CurveTrader({
         </div>
 
         <button
-          disabled={Boolean(address) && (!hasMoved || submitting || market.status !== "active" || market.paused)}
+          disabled={Boolean(address) && (!hasMoved || submitting || isLocked)}
           onClick={() => {
             if (!address) {
               openModal();
@@ -713,11 +727,15 @@ export function CurveTrader({
         >
           {!address
             ? "Connect Wallet to Trade"
-            : !hasMoved
-              ? "Pick an Amount or Drag Curve"
-              : submitting
-                ? "Confirming Trade..."
-                : `Place Trade · $${formatUsd(stakeMicro)}`}
+            : isLocked
+              ? secondsLeft <= 0
+                ? "Auto-Settling..."
+                : `Locked for Settlement (${secondsLeft}s)`
+              : !hasMoved
+                ? "Pick an Amount or Drag Curve"
+                : submitting
+                  ? "Confirming Trade..."
+                  : `Place Trade · $${formatUsd(stakeMicro)}`}
         </button>
       </div>
     </div>

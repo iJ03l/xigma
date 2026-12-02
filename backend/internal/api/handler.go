@@ -28,6 +28,10 @@ type MarketMeta struct {
 	ScaleMode         string   `json:"scaleMode"`
 	Unit              string   `json:"unit"`
 	LadderType        string   `json:"ladderType"`
+	MarketKind        string   `json:"marketKind"`
+	AssetSymbol       string   `json:"assetSymbol,omitempty"`
+	LockSeconds       int      `json:"lockSeconds,omitempty"`
+	ExpiryUnix        int64    `json:"expiryUnix,omitempty"`
 	ResolvedValue     *float64 `json:"resolvedValue,omitempty"`
 	ResolveTx         string   `json:"resolveTx,omitempty"`
 }
@@ -35,6 +39,7 @@ type MarketMeta struct {
 type MarketStore interface {
 	List(ctx context.Context) ([]MarketMeta, error)
 	Get(ctx context.Context, pubkey string) (*MarketMeta, error)
+	Upsert(ctx context.Context, meta MarketMeta) error
 	MarkResolved(ctx context.Context, pubkey string, val float64, txSig string) error
 }
 
@@ -104,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/markets/{market}/trades", s.handleMarketTrades)
 	mux.HandleFunc("GET /api/markets/{market}/polymarket", s.handleMarketPolymarket)
 	mux.HandleFunc("POST /api/markets/{market}/resolve-polymarket", s.handleResolvePolymarket)
+	mux.HandleFunc("POST /api/cron/tick", s.handleCronTick)
 	mux.HandleFunc("GET /api/positions/{owner}", s.handlePositionsByOwner)
 	mux.HandleFunc("GET /api/balance/{owner}", s.handleOwnerBalance)
 	mux.HandleFunc("POST /api/quote", s.handleQuote)
@@ -166,6 +172,9 @@ type EnrichedMarket struct {
 	PolymarketSlug string   `json:"polymarketSlug,omitempty"`
 	PolymarketURL  string   `json:"polymarketUrl,omitempty"`
 	LadderType     string   `json:"ladderType,omitempty"`
+	MarketKind     string   `json:"marketKind,omitempty"`
+	AssetSymbol    string   `json:"assetSymbol,omitempty"`
+	LockSeconds    int      `json:"lockSeconds,omitempty"`
 	ResolvedValue  *float64 `json:"resolvedValue,omitempty"`
 	ResolveTx      string   `json:"resolveTx,omitempty"`
 }
@@ -279,11 +288,23 @@ func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
 		if mt, ok := metaMap[m.Pubkey]; ok {
 			em.Label = mt.Title
 			em.Unit = mt.Unit
-			em.PolymarketSlug = mt.PolymarketSlug
-			em.PolymarketURL = "https://polymarket.com/event/" + mt.PolymarketSlug
+			em.MarketKind = mt.MarketKind
+			em.AssetSymbol = mt.AssetSymbol
+			em.LockSeconds = mt.LockSeconds
+			if mt.Category != "" {
+				em.Category = mt.Category
+			}
+			if mt.PolymarketSlug != "" {
+				em.PolymarketSlug = mt.PolymarketSlug
+				em.PolymarketURL = "https://polymarket.com/event/" + mt.PolymarketSlug
+			}
 			em.LadderType = mt.LadderType
 			em.ResolvedValue = mt.ResolvedValue
 			em.ResolveTx = mt.ResolveTx
+			// Skip old settled 5-min markets so the homepage stays clean
+			if mt.MarketKind == "5min" && (m.Status == "resolved" || mt.ResolveTx != "") {
+				continue
+			}
 		}
 		enriched = append(enriched, em)
 	}

@@ -40,12 +40,15 @@ export interface MarketDTO {
   accruedFees: number;
   lpResidualClaimed: boolean;
   scaleMode?: "log" | "linear";
-  category?: "crypto" | "political" | "macro" | "other";
+  category?: "crypto" | "political" | "macro" | "other" | "5min";
   unit?: string;
   label?: string;
   polymarketSlug?: string;
   polymarketUrl?: string;
   ladderType?: "above" | "bucket";
+  marketKind?: "polymarket" | "5min";
+  assetSymbol?: string;
+  lockSeconds?: number;
   resolvedValue?: number;
   resolveTx?: string;
 }

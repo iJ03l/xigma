@@ -11,6 +11,7 @@ import {
   Landmark,
   SlidersHorizontal,
   Trophy,
+  Zap,
 } from "lucide-react";
 import {
   DEMO_PREVIEW_MARKETS,
@@ -22,15 +23,22 @@ import {
 
 const CATEGORIES: Array<{ id: string; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "all", label: "All", icon: Globe },
+  { id: "5min", label: "5-Min", icon: Zap },
   { id: "crypto", label: "Crypto", icon: Bitcoin },
-  { id: "political", label: "Politics", icon: Landmark },
   { id: "macro", label: "Economy", icon: BarChart3 },
-  { id: "other", label: "Sports", icon: Trophy },
+  { id: "political", label: "Politics", icon: Landmark },
+  { id: "other", label: "Trending", icon: Trophy },
 ];
 
 export default function HomePage() {
   const [markets, setMarkets] = useState<MarketDTO[]>([]);
   const [activeCategory, setActiveCategory] = useState<string>("all");
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     fetch("/api/markets")
@@ -119,7 +127,11 @@ export default function HomePage() {
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-100 capitalize">
-                      {m.category === "other" ? "Trending" : m.category ?? "Crypto"}
+                      {m.marketKind === "5min"
+                        ? "5-Min"
+                        : m.category === "other"
+                          ? "Trending"
+                          : m.category ?? "Crypto"}
                     </span>
                     {m.polymarketSlug && (
                       <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
@@ -127,8 +139,19 @@ export default function HomePage() {
                       </span>
                     )}
                   </div>
-                  <span className="text-xs text-slate-500 shrink-0">
-                    Closes {new Date(m.expiry * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                  <span className="text-xs font-mono text-slate-500 shrink-0">
+                    {m.marketKind === "5min"
+                      ? (() => {
+                          const rem = m.expiry - nowSec;
+                          if (rem <= 0) return "Settling...";
+                          const mins = Math.floor(rem / 60);
+                          const secs = rem % 60;
+                          const locked = m.lockSeconds && rem <= m.lockSeconds;
+                          return locked
+                            ? `Locked · ${secs}s`
+                            : `${mins}:${String(secs).padStart(2, "0")} left`;
+                        })()
+                      : `Closes ${new Date(m.expiry * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`}
                   </span>
                 </div>
 
