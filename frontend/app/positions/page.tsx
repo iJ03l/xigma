@@ -82,7 +82,120 @@ export default function PositionsPage() {
   };
 
   const totalStakedMicro = positions.reduce((acc, p) => acc + p.collateral, 0);
-  const openCount = positions.filter((p) => !p.claimed).length;
+  const sortedPositions = [...positions].sort((a, b) => {
+    const ma = marketsMap[a.market]?.marketId ?? 0;
+    const mb = marketsMap[b.market]?.marketId ?? 0;
+    if (mb !== ma) return mb - ma;
+    return b.index - a.index;
+  });
+  const activePositions = sortedPositions.filter((p) => marketsMap[p.market]?.status !== "resolved");
+  const pastPositions = sortedPositions.filter((p) => marketsMap[p.market]?.status === "resolved");
+  const openCount = activePositions.length;
+
+  const renderPositionRow = (p: PositionDTO) => {
+    const market = marketsMap[p.market];
+    const scaleMode = market?.scaleMode ?? "log";
+    const unit = market?.unit ?? "USD";
+    const isResolved = market?.status === "resolved";
+    const diffMicro = isResolved
+      ? evalCurve(market.finalX, p.toMu, p.toSigma, p.k) -
+        evalCurve(market.finalX, p.fromMu, p.fromSigma, p.k)
+      : 0;
+    const payoutMicro = isResolved ? Math.max(0, p.collateral + diffMicro) : 0;
+    const netMicro = isResolved ? payoutMicro - p.collateral - p.feePaid : 0;
+    const isWin = isResolved && netMicro > 0;
+    const isLoss = isResolved && netMicro <= 0;
+    const canClaim = !p.claimed && p.kind === "trader" && isResolved && payoutMicro >= 10_000;
+
+    let statusLabel = "Open";
+    let statusStyle = "bg-teal-50 text-teal-800 border border-teal-100";
+    if (isResolved) {
+      const pnlText = `${netMicro >= 0 ? "+" : "-"}$${formatUsd(Math.abs(netMicro))}`;
+      if (isWin) {
+        statusLabel = p.claimed ? `Won ${pnlText} · Claimed` : `Won ${pnlText}`;
+        statusStyle = "bg-emerald-50 text-emerald-700 border border-emerald-200";
+      } else {
+        statusLabel = p.claimed ? `Lost ${pnlText} · Claimed` : `Lost ${pnlText}`;
+        statusStyle = "bg-rose-50 text-rose-700 border border-rose-200";
+      }
+    }
+
+    return (
+      <div
+        key={p.pubkey}
+        className="px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link
+              href={`/market/${p.market}`}
+              className="text-sm font-semibold text-slate-900 hover:text-teal-700 truncate"
+            >
+              {market?.label ?? `Market #${market?.marketId ?? ""}`}
+            </Link>
+            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusStyle}`}>
+              {statusLabel}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+            <span>
+              {formatOutcome(p.fromMu, scaleMode, unit)} →{" "}
+              <strong className="font-mono text-teal-700">
+                {formatOutcome(p.toMu, scaleMode, unit)}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>{p.kind === "lp" ? "Liquidity" : `Forecast #${p.index}`}</span>
+            {isResolved && (
+              <>
+                <span>·</span>
+                <span>
+                  Final:{" "}
+                  <strong className="font-mono text-slate-700">
+                    {formatOutcome(market.finalX, scaleMode, unit)}
+                  </strong>
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+          <div className="text-left sm:text-right">
+            <div className="text-sm font-mono font-semibold text-slate-900">
+              {isResolved ? (
+                <span className={isWin ? "text-emerald-700" : isLoss ? "text-rose-700" : "text-slate-900"}>
+                  Payout ${formatUsd(payoutMicro)}
+                </span>
+              ) : (
+                `$${formatUsd(p.collateral)}`
+              )}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              Staked ${formatUsd(p.collateral)} · Fee ${formatUsd(p.feePaid)}
+            </div>
+          </div>
+          {canClaim && (
+            <button
+              disabled={claimingId === p.pubkey}
+              onClick={() => void handleClaim(p)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors disabled:bg-slate-200 ${
+                isWin
+                  ? "bg-teal-600 hover:bg-teal-700 text-white"
+                  : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+              }`}
+            >
+              {claimingId === p.pubkey
+                ? "Claiming..."
+                : isWin
+                  ? `Claim $${formatUsd(payoutMicro)}`
+                  : `Claim $${formatUsd(payoutMicro)} left`}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -90,7 +203,7 @@ export default function PositionsPage() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Dashboard & Trade History</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Your wallet balance, active forecasts, and trade history.
+            Your wallet balance, active forecasts, and settled trade history.
           </p>
         </div>
         <Link
@@ -166,116 +279,42 @@ export default function PositionsPage() {
           </Link>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">Trade History</h2>
-            <span className="text-xs text-slate-500">{positions.length} total</span>
+        <div className="space-y-6">
+          {/* Active / Open Trades */}
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Active Trades</h2>
+              <span className="text-xs text-slate-500">{activePositions.length} open</span>
+            </div>
+            {activePositions.length === 0 ? (
+              <div className="px-4 sm:px-6 py-5 text-xs text-slate-500">
+                No open trades right now.{" "}
+                <Link href="/" className="text-teal-700 font-semibold hover:underline">
+                  Place a new forecast →
+                </Link>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {activePositions.map(renderPositionRow)}
+              </div>
+            )}
           </div>
-          <div className="divide-y divide-slate-100">
-            {[...positions].reverse().map((p) => {
-              const market = marketsMap[p.market];
-              const scaleMode = market?.scaleMode ?? "log";
-              const unit = market?.unit ?? "USD";
-              const isResolved = market?.status === "resolved";
-              const diffMicro = isResolved
-                ? evalCurve(market.finalX, p.toMu, p.toSigma, p.k) -
-                  evalCurve(market.finalX, p.fromMu, p.fromSigma, p.k)
-                : 0;
-              const payoutMicro = isResolved ? Math.max(0, p.collateral + diffMicro) : 0;
-              const netMicro = isResolved ? payoutMicro - p.collateral - p.feePaid : 0;
-              const isWin = isResolved && netMicro > 0;
-              const isLoss = isResolved && netMicro <= 0;
-              const canClaim = !p.claimed && p.kind === "trader" && isResolved && payoutMicro >= 10_000;
 
-              let statusLabel = "Open";
-              let statusStyle = "bg-teal-50 text-teal-800 border border-teal-100";
-              if (isResolved) {
-                const pnlText = `${netMicro >= 0 ? "+" : "-"}$${formatUsd(Math.abs(netMicro))}`;
-                if (isWin) {
-                  statusLabel = p.claimed ? `Won ${pnlText} · Claimed` : `Won ${pnlText}`;
-                  statusStyle = "bg-emerald-50 text-emerald-700 border border-emerald-200";
-                } else {
-                  statusLabel = p.claimed ? `Lost ${pnlText}` : `Lost ${pnlText}`;
-                  statusStyle = "bg-rose-50 text-rose-700 border border-rose-200";
-                }
-              }
-
-              return (
-                <div
-                  key={p.pubkey}
-                  className="px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Link
-                        href={`/market/${p.market}`}
-                        className="text-sm font-semibold text-slate-900 hover:text-teal-700 truncate"
-                      >
-                        {market?.label ?? `Market #${market?.marketId ?? ""}`}
-                      </Link>
-                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusStyle}`}>
-                        {statusLabel}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
-                      <span>
-                        {formatOutcome(p.fromMu, scaleMode, unit)} →{" "}
-                        <strong className="font-mono text-teal-700">
-                          {formatOutcome(p.toMu, scaleMode, unit)}
-                        </strong>
-                      </span>
-                      <span>·</span>
-                      <span>{p.kind === "lp" ? "Liquidity" : `Forecast #${p.index}`}</span>
-                      {isResolved && (
-                        <>
-                          <span>·</span>
-                          <span>
-                            Final:{" "}
-                            <strong className="font-mono text-slate-700">
-                              {formatOutcome(market.finalX, scaleMode, unit)}
-                            </strong>
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                    <div className="text-left sm:text-right">
-                      <div className="text-sm font-mono font-semibold text-slate-900">
-                        {isResolved ? (
-                          <span className={isWin ? "text-emerald-700" : isLoss ? "text-rose-700" : "text-slate-900"}>
-                            Payout ${formatUsd(payoutMicro)}
-                          </span>
-                        ) : (
-                          `$${formatUsd(p.collateral)}`
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        Staked ${formatUsd(p.collateral)} · Fee ${formatUsd(p.feePaid)}
-                      </div>
-                    </div>
-                    {canClaim && (
-                      <button
-                        disabled={claimingId === p.pubkey}
-                        onClick={() => void handleClaim(p)}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors disabled:bg-slate-200 ${
-                          isWin
-                            ? "bg-teal-600 hover:bg-teal-700 text-white"
-                            : "bg-slate-100 hover:bg-slate-200 text-slate-700"
-                        }`}
-                      >
-                        {claimingId === p.pubkey
-                          ? "Claiming..."
-                          : isWin
-                            ? `Claim $${formatUsd(payoutMicro)}`
-                            : `Claim $${formatUsd(payoutMicro)} left`}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+          {/* Past / Settled Trades */}
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Past Settled Trades</h2>
+              <span className="text-xs text-slate-500">{pastPositions.length} settled</span>
+            </div>
+            {pastPositions.length === 0 ? (
+              <div className="px-4 sm:px-6 py-5 text-xs text-slate-500">
+                Completed trades will appear here once their markets settle.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {pastPositions.map(renderPositionRow)}
+              </div>
+            )}
           </div>
         </div>
       )}
