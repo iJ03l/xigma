@@ -101,14 +101,19 @@ func (s *Server) RunAutoSettleAndRoll(ctx context.Context) (*AutoSettleReport, e
 
 	// 3. Launch fresh 5-minute SOL & BTC markets if none is active
 	if spotErr == nil {
-		slotBucket := uint64(now / 300)
+		// Align to clean 5-minute clock boundaries like Polymarket (e.g. 11:20AM-11:25AM ET)
+		// while guaranteeing at least 2 minutes of trading before the 5-minute on-chain lock.
+		windowStart := ((now+120)/300 + 1) * 300
+		expiry := windowStart + 300
+		slotBucket := uint64(expiry / 300)
 		fiveMinSpecs := []struct {
-			symbol string
-			offset uint64
-			sigma  float64
+			symbol   string
+			fullName string
+			offset   uint64
+			sigma    float64
 		}{
-			{symbol: "SOL", offset: 1, sigma: 0.008}, // ±0.8% 5-min curve
-			{symbol: "BTC", offset: 2, sigma: 0.005}, // ±0.5% 5-min curve
+			{symbol: "SOL", fullName: "Solana", offset: 1, sigma: 0.008},  // ±0.8% 5-min curve
+			{symbol: "BTC", fullName: "Bitcoin", offset: 2, sigma: 0.005}, // ±0.5% 5-min curve
 		}
 		for _, sp := range fiveMinSpecs {
 			if hasLiveFiveMin[sp.symbol] {
@@ -124,19 +129,18 @@ func (s *Server) RunAutoSettleAndRoll(ctx context.Context) (*AutoSettleReport, e
 				continue
 			}
 			marketID := 500000 + slotBucket*10 + sp.offset
-			expiry := now + 600 // 5-min active trading window + 5-min on-chain anti-snipe lock
 			txB64, marketPda, bErr := solana.BuildSignedInitMarketTx(priv, progID, mintPk, solana.InitMarketTxParams{
 				MarketID:              marketID,
 				ExpiryUnix:            expiry,
-				B0Micro:               100_000_000,   // $100 pool backing (bounded LP risk)
+				B0Micro:               5_000_000_000,  // $5,000 pool backing
 				Mu0:                   math.Log(price),
 				Sigma0:                sp.sigma,
-				Gamma:                 0.5,           // pm-AMM time-decay
-				FeeRate:               0.015,         // 1.5% LP fee for 5-min rounds
-				MaxPositionCollateral: 25_000_000,    // $25 max per trade
-				MaxMarketVault:        2_000_000_000, // $2,000 vault cap
-				ScaleMode:             0,             // Log
-				Category:              0,             // Crypto
+				Gamma:                 0.5,            // pm-AMM time-decay
+				FeeRate:               0.015,          // 1.5% LP fee for 5-min rounds
+				MaxPositionCollateral: 500_000_000,    // $500 max per trade
+				MaxMarketVault:        50_000_000_000, // $50,000 vault cap
+				ScaleMode:             0,              // Log
+				Category:              0,              // Crypto
 			}, bh)
 			if bErr != nil {
 				rep.Errors = append(rep.Errors, fmt.Sprintf("build 5m %s: %v", sp.symbol, bErr))
@@ -148,8 +152,7 @@ func (s *Server) RunAutoSettleAndRoll(ctx context.Context) (*AutoSettleReport, e
 				continue
 			}
 			pdaStr := solana.Base58Encode(marketPda[:])
-			closeLabel := time.Unix(expiry, 0).UTC().Format("15:04 UTC")
-			title := fmt.Sprintf("%s / USD · 5-Min (%s)", sp.symbol, closeLabel)
+			title := formatPolymarketFiveMinTitle(sp.fullName, windowStart, expiry)
 			_ = s.markets.Upsert(ctx, MarketMeta{
 				MarketPubkey: pdaStr,
 				MarketID:     marketID,
@@ -207,4 +210,36 @@ func (s *Server) handleCronTick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// formatPolymarketFiveMinTitle formats a 5-minute rolling market title identically to Polymarket:
+// e.g. "Bitcoin Up or Down - December 2, 11:20AM-11:25AM ET"
+func formatPolymarketFiveMinTitle(fullName string, startUnix, endUnix int64) string {
+	startET := toUSEastern(time.Unix(startUnix, 0).UTC())
+	endET := toUSEastern(time.Unix(endUnix, 0).UTC())
+	return fmt.Sprintf(
+		"%s Up or Down - %s, %s-%s ET",
+		fullName,
+		startET.Format("January 2"),
+		startET.Format("3:04PM"),
+		endET.Format("3:04PM"),
+	)
+}
+
+// toUSEastern converts a UTC timestamp to US Eastern Time (EST = UTC-5, EDT = UTC-4)
+// without requiring OS tzdata inside the Go WASM bundle.
+func toUSEastern(utc time.Time) time.Time {
+	year := utc.Year()
+	// 2nd Sunday of March at 07:00 UTC (2:00 AM EST)
+	mar1 := time.Date(year, time.March, 1, 7, 0, 0, 0, time.UTC)
+	dstStart := mar1.AddDate(0, 0, (7-int(mar1.Weekday()))%7+7)
+	// 1st Sunday of November at 06:00 UTC (2:00 AM EDT)
+	nov1 := time.Date(year, time.November, 1, 6, 0, 0, 0, time.UTC)
+	dstEnd := nov1.AddDate(0, 0, (7-int(nov1.Weekday()))%7)
+
+	offset := -5 * 3600
+	if !utc.Before(dstStart) && utc.Before(dstEnd) {
+		offset = -4 * 3600
+	}
+	return utc.In(time.FixedZone("ET", offset))
 }

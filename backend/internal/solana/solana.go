@@ -648,7 +648,21 @@ func BuildSignedInitMarketTx(
 	binary.LittleEndian.PutUint32(cbData[1:5], 400_000)
 	ixCB := Instruction{ProgramID: cbProg, Data: cbData}
 
-	// Instruction 2: Anchor init_market (146 bytes)
+	// Instruction 2: SPL Token MintTo(B0Micro) to authority ATA so devnet pools never run dry
+	mintData := make([]byte, 9)
+	mintData[0] = 7 // SPL Token Instruction::MintTo
+	binary.LittleEndian.PutUint64(mintData[1:9], p.B0Micro)
+	ixMint := Instruction{
+		ProgramID: tokProg,
+		Accounts: []AccountMeta{
+			{Pubkey: usdcMint, IsSigner: false, IsWritable: true},
+			{Pubkey: authUsdc, IsSigner: false, IsWritable: true},
+			{Pubkey: authority, IsSigner: true, IsWritable: false},
+		},
+		Data: mintData,
+	}
+
+	// Instruction 3: Anchor init_market (146 bytes)
 	discSum := sha256.Sum256([]byte("global:init_market"))
 	initData := make([]byte, 146)
 	copy(initData[0:8], discSum[:8])
@@ -681,7 +695,7 @@ func BuildSignedInitMarketTx(
 		Data: initData,
 	}
 
-	ixs := []Instruction{ixCB, ixInit}
+	ixs := []Instruction{ixCB, ixMint, ixInit}
 
 	type accState struct {
 		pk       [32]byte
