@@ -29,7 +29,7 @@ func TestDeriveATAAndBuildFaucetTx(t *testing.T) {
 	recipient[0] = 0xBB
 	bh[0] = 0xCC
 
-	txB64, ata, err := BuildSignedFaucetTx(priv, mint, recipient, 100_000_000, bh)
+	txB64, ata, err := BuildSignedFaucetTx(priv, mint, recipient, 100_000_000, 20_000_000, bh)
 	if err != nil {
 		t.Fatalf("BuildSignedFaucetTx failed: %v", err)
 	}

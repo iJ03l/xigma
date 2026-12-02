@@ -67,29 +67,13 @@ export default function FaucetPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Get Test Funds</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Claim free test SOL for network fees and 1,000 test USDC to try trading on Xigma.
-          </p>
-        </div>
-
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-1.5">
-          <div className="font-semibold text-slate-900">Step 1: Get Test SOL</div>
-          <p className="text-slate-600">
-            Visit the{" "}
-            <a
-              href="https://faucet.solana.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="text-teal-700 font-semibold underline"
-            >
-              Solana Test Faucet ↗
-            </a>{" "}
-            to add a little free SOL to your wallet for transaction fees.
+            Claim free test SOL for network fees and 1,000 test USDC in one click.
           </p>
         </div>
 
         <div className="space-y-3">
           <label className="block text-xs font-semibold text-slate-700">
-            Step 2: Get 1,000 Test USDC
+            Your Wallet Address
           </label>
           <input
             type="text"
@@ -103,7 +87,7 @@ export default function FaucetPage() {
             onClick={() => void handleMintUsdc()}
             className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            {loading ? "Sending Test USDC..." : "Get 1,000 Test USDC"}
+            {loading ? "Sending Test Funds..." : "Get Free Test SOL + 1,000 Test USDC"}
           </button>
           {faucetMsg && (
             <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 break-all">
@@ -115,6 +99,22 @@ export default function FaucetPage() {
               {faucetErr}
             </div>
           )}
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-1">
+          <div className="font-semibold text-slate-900">Need extra test SOL?</div>
+          <p className="text-slate-600">
+            You can also request more from the{" "}
+            <a
+              href="https://faucet.solana.com/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-teal-700 font-semibold underline"
+            >
+              Solana Test Faucet ↗
+            </a>
+            .
+          </p>
         </div>
       </div>
 

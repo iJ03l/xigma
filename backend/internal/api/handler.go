@@ -393,12 +393,17 @@ func (s *Server) handleFaucet(w http.ResponseWriter, r *http.Request) {
 	}
 	amountMicro := usd * 1_000_000
 
+	var lamports uint64
+	if bal, bErr := s.sol.GetBalance(r.Context(), strings.TrimSpace(req.Wallet)); bErr == nil && bal < 10_000_000 {
+		lamports = 20_000_000 // 0.02 devnet SOL for gas & position rent
+	}
+
 	bh, err := s.sol.GetLatestBlockhash(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "failed to get devnet blockhash")
 		return
 	}
-	txB64, ata, err := solana.BuildSignedFaucetTx(priv, mint, recipient, amountMicro, bh)
+	txB64, ata, err := solana.BuildSignedFaucetTx(priv, mint, recipient, amountMicro, lamports, bh)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -414,6 +419,7 @@ func (s *Server) handleFaucet(w http.ResponseWriter, r *http.Request) {
 		"signature": sig,
 		"ata":       solana.Base58Encode(ata[:]),
 		"amountUsd": usd,
+		"fundedSol": lamports > 0,
 		"cluster":   "devnet",
 	})
 }

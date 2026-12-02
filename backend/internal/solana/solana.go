@@ -353,13 +353,15 @@ func appendCompactU16(buf *bytes.Buffer, v int) {
 }
 
 // BuildSignedFaucetTx builds & signs a Solana transaction that:
-// 1. Creates the recipient's Associated Token Account idempotently (payer = faucetAuthority)
-// 2. Mints `amount` mock-USDC (6 decimals) to that ATA (mintAuthority = faucetAuthority)
+// 1. (Optional, if lamports > 0) Transfers devnet SOL for gas & rent to recipient
+// 2. Creates the recipient's Associated Token Account idempotently (payer = faucetAuthority)
+// 3. Mints `amount` mock-USDC (6 decimals) to that ATA (mintAuthority = faucetAuthority)
 func BuildSignedFaucetTx(
 	faucetKey ed25519.PrivateKey,
 	mint [32]byte,
 	recipient [32]byte,
 	amount uint64,
+	lamports uint64,
 	recentBlockhash [32]byte,
 ) (string, [32]byte, error) {
 	if len(faucetKey) != ed25519.PrivateKeySize {
@@ -377,7 +379,24 @@ func BuildSignedFaucetTx(
 	tokProg, _ := DecodePubkey(TokenProgramID)
 	ataProg, _ := DecodePubkey(AssocTokenID)
 
-	// Instruction 1: CreateAssociatedTokenAccountIdempotent (discriminator = 1)
+	ixs := make([]Instruction, 0, 3)
+
+	if lamports > 0 {
+		// SystemProgram::Transfer = instruction index 2 (u32 LE) + lamports (u64 LE)
+		sysData := make([]byte, 12)
+		binary.LittleEndian.PutUint32(sysData[0:4], 2)
+		binary.LittleEndian.PutUint64(sysData[4:12], lamports)
+		ixs = append(ixs, Instruction{
+			ProgramID: sysProg,
+			Accounts: []AccountMeta{
+				{Pubkey: payer, IsSigner: true, IsWritable: true},
+				{Pubkey: recipient, IsSigner: false, IsWritable: true},
+			},
+			Data: sysData,
+		})
+	}
+
+	// CreateAssociatedTokenAccountIdempotent (discriminator = 1)
 	ixCreateATA := Instruction{
 		ProgramID: ataProg,
 		Accounts: []AccountMeta{
@@ -391,7 +410,7 @@ func BuildSignedFaucetTx(
 		Data: []byte{1},
 	}
 
-	// Instruction 2: SPL Token MintTo (instruction tag = 7, amount u64 LE)
+	// SPL Token MintTo (instruction tag = 7, amount u64 LE)
 	mintData := make([]byte, 9)
 	mintData[0] = 7
 	binary.LittleEndian.PutUint64(mintData[1:], amount)
@@ -404,6 +423,8 @@ func BuildSignedFaucetTx(
 		},
 		Data: mintData,
 	}
+
+	ixs = append(ixs, ixCreateATA, ixMintTo)
 
 	// Compile legacy message with canonical account ordering:
 	// [signer+writable, signer+readonly, nonsigner+writable, nonsigner+readonly]
@@ -425,7 +446,7 @@ func BuildSignedFaucetTx(
 	}
 
 	addAcc(payer, true, true)
-	for _, ix := range []Instruction{ixCreateATA, ixMintTo} {
+	for _, ix := range ixs {
 		for _, m := range ix.Accounts {
 			addAcc(m.Pubkey, m.IsSigner, m.IsWritable)
 		}
@@ -469,7 +490,6 @@ func BuildSignedFaucetTx(
 	}
 	msg.Write(recentBlockhash[:])
 
-	ixs := []Instruction{ixCreateATA, ixMintTo}
 	appendCompactU16(&msg, len(ixs))
 	for _, ix := range ixs {
 		msg.WriteByte(idxOf[ix.ProgramID])
@@ -675,6 +695,20 @@ func (c *Client) GetLatestBlockhash(ctx context.Context) ([32]byte, error) {
 	}
 	copy(bh[:], b)
 	return bh, nil
+}
+
+func (c *Client) GetBalance(ctx context.Context, pubkey string) (uint64, error) {
+	res, err := c.call(ctx, "getBalance", []any{pubkey, map[string]string{"commitment": "confirmed"}})
+	if err != nil {
+		return 0, err
+	}
+	var parsed struct {
+		Value uint64 `json:"value"`
+	}
+	if err := json.Unmarshal(res, &parsed); err != nil {
+		return 0, err
+	}
+	return parsed.Value, nil
 }
 
 func (c *Client) SendTransaction(ctx context.Context, txBase64 string) (string, error) {

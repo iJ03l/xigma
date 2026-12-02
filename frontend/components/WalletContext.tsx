@@ -41,27 +41,51 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const fundWalletOnce = useCallback((pubkey: string) => {
+    try {
+      const key = `xigma_funded_${pubkey}`;
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, "pending");
+      fetch("/api/faucet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wallet: pubkey, amountUsd: 1000 }),
+      })
+        .then((r) => {
+          if (r.ok) localStorage.setItem(key, "1");
+          else localStorage.removeItem(key);
+        })
+        .catch(() => localStorage.removeItem(key));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const connectBrowser = useCallback(async () => {
     const p = detectBrowserWallet();
     if (!p) {
       const kp = getOrCreateBurnerKeypair();
+      const pk = kp.publicKey.toBase58();
       setBurnerKeypair(kp);
-      setAddress(kp.publicKey.toBase58());
+      setAddress(pk);
       setMode("burner");
+      fundWalletOnce(pk);
       return;
     }
     const res = await p.connect();
     setProvider(p);
     setAddress(res.publicKey.toBase58());
     setMode("browser");
-  }, []);
+  }, [fundWalletOnce]);
 
   const useBurner = useCallback(() => {
     const kp = getOrCreateBurnerKeypair();
+    const pk = kp.publicKey.toBase58();
     setBurnerKeypair(kp);
-    setAddress(kp.publicKey.toBase58());
+    setAddress(pk);
     setMode("burner");
-  }, []);
+    fundWalletOnce(pk);
+  }, [fundWalletOnce]);
 
   const disconnect = useCallback(() => {
     if (mode === "browser" && provider) {

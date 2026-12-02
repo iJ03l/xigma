@@ -48,6 +48,32 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
   const [txSig, setTxSig] = useState<string | null>(null);
   const [txErr, setTxErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [toppingUp, setToppingUp] = useState(false);
+  const [topUpMsg, setTopUpMsg] = useState<string | null>(null);
+
+  const handleTopUp = async () => {
+    if (!address) return;
+    setToppingUp(true);
+    setTopUpMsg(null);
+    setTxErr(null);
+    try {
+      const res = await fetch("/api/faucet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wallet: address, amountUsd: 1000 }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setTxErr(data.error ?? "Could not send test funds");
+        return;
+      }
+      setTopUpMsg("Added test SOL + 1,000 Test USDC to your wallet! Try placing your trade again.");
+    } catch (e) {
+      setTxErr(e instanceof Error ? e.message : "Could not send test funds");
+    } finally {
+      setToppingUp(false);
+    }
+  };
 
   const scaleMode = market.scaleMode ?? "log";
   const unit = market.unit ?? "USD";
@@ -595,9 +621,30 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
               {quoteErr}
             </div>
           )}
+          {topUpMsg && (
+            <div className="text-xs text-teal-800 bg-teal-50 border border-teal-200 rounded-xl p-3">
+              {topUpMsg}
+            </div>
+          )}
           {txErr && (
-            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 break-all">
-              {txErr}
+            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 space-y-2 break-words">
+              <div>
+                {txErr.includes("pay transaction fees") ||
+                txErr.includes("prior credit") ||
+                txErr.includes("insufficient")
+                  ? "Your wallet needs free test SOL for gas and Test USDC to place this trade."
+                  : txErr}
+              </div>
+              {address && (
+                <button
+                  type="button"
+                  disabled={toppingUp}
+                  onClick={() => void handleTopUp()}
+                  className="w-full py-1.5 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 text-white font-semibold cursor-pointer"
+                >
+                  {toppingUp ? "Sending Test SOL + $1,000 USDC..." : "Get Free Test SOL + $1,000 USDC"}
+                </button>
+              )}
             </div>
           )}
           {txSig && (
