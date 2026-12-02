@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { ArrowRight, CheckCircle2, Layers, Wallet } from "lucide-react";
 import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "../../components/WalletContext";
 import { enrichMarket, formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
@@ -94,17 +95,21 @@ export default function PositionsPage() {
         </div>
         <Link
           href="/"
-          className="px-4 py-2 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs transition-colors"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs transition-colors"
         >
-          Browse Markets →
+          Browse Markets
+          <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
 
       {address && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-            <div className="text-xs font-medium text-slate-500">Available Test USDC</div>
-            <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Available Test USDC</span>
+              <Wallet className="w-4 h-4 text-teal-600" />
+            </div>
+            <div className="text-2xl font-bold font-mono text-slate-900 mt-1.5">
               ${formatUsd(usdcMicro)}
             </div>
             <div className="text-[11px] text-slate-400 mt-1">
@@ -112,15 +117,21 @@ export default function PositionsPage() {
             </div>
           </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-            <div className="text-xs font-medium text-slate-500">Total Staked</div>
-            <div className="text-2xl font-bold font-mono text-teal-700 mt-1">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Total Staked</span>
+              <Layers className="w-4 h-4 text-teal-600" />
+            </div>
+            <div className="text-2xl font-bold font-mono text-teal-700 mt-1.5">
               ${formatUsd(totalStakedMicro)}
             </div>
             <div className="text-[11px] text-slate-400 mt-1">Across {positions.length} trades</div>
           </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-            <div className="text-xs font-medium text-slate-500">Open Positions</div>
-            <div className="text-2xl font-bold font-mono text-slate-900 mt-1">{openCount}</div>
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Open Positions</span>
+              <CheckCircle2 className="w-4 h-4 text-teal-600" />
+            </div>
+            <div className="text-2xl font-bold font-mono text-slate-900 mt-1.5">{openCount}</div>
             <div className="text-[11px] text-slate-400 mt-1">
               <Link href="/faucet" className="text-teal-700 hover:underline">
                 Need more test USDC? →

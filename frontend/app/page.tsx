@@ -3,6 +3,16 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowRight,
+  BarChart3,
+  Bitcoin,
+  Coins,
+  Globe,
+  Landmark,
+  SlidersHorizontal,
+  Trophy,
+} from "lucide-react";
+import {
   DEMO_PREVIEW_MARKETS,
   enrichMarket,
   formatOutcome,
@@ -10,12 +20,12 @@ import {
   type MarketDTO,
 } from "../lib/amm";
 
-const CATEGORIES: Array<{ id: string; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "crypto", label: "Crypto" },
-  { id: "political", label: "Politics" },
-  { id: "macro", label: "Economy" },
-  { id: "other", label: "Sports" },
+const CATEGORIES: Array<{ id: string; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: "all", label: "All", icon: Globe },
+  { id: "crypto", label: "Crypto", icon: Bitcoin },
+  { id: "political", label: "Politics", icon: Landmark },
+  { id: "macro", label: "Economy", icon: BarChart3 },
+  { id: "other", label: "Sports", icon: Trophy },
 ];
 
 export default function HomePage() {
@@ -43,50 +53,54 @@ export default function HomePage() {
       : markets.filter((m) => (m.category ?? "crypto") === activeCategory);
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-7 sm:space-y-10">
       {/* Hero */}
-      <section className="rounded-3xl bg-gradient-to-br from-teal-50 via-white to-slate-50 border border-teal-100 p-8 sm:p-10 shadow-xs">
-        <div className="max-w-2xl space-y-4">
-          <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-slate-900">
+      <section className="rounded-2xl sm:rounded-3xl bg-gradient-to-br from-teal-50 via-white to-slate-50 border border-teal-100 p-5 sm:p-10 shadow-xs">
+        <div className="max-w-2xl space-y-3 sm:space-y-4">
+          <h1 className="text-2xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-tight">
             Trade the whole curve, not one strike.
           </h1>
-          <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
+          <p className="text-sm sm:text-lg text-slate-600 leading-relaxed">
             Drag a simple curve to predict where a price, election, or economic number will land, and how confident you are, all in{" "}
             <strong className="text-slate-900">one trade</strong>.
           </p>
-          <div className="flex flex-wrap gap-3 pt-2">
+          <div className="flex flex-wrap gap-2.5 sm:gap-3 pt-1">
             <Link
               href="/faucet"
-              className="px-5 py-2.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold shadow-xs transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors"
             >
+              <Coins className="w-4 h-4" />
               Get Free Mock USDC
             </Link>
             <Link
               href="/compare"
-              className="px-5 py-2.5 rounded-full bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-sm font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2.5 rounded-full bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs sm:text-sm font-semibold transition-colors"
             >
-              Compare vs Yes/No Ladders →
+              <SlidersHorizontal className="w-4 h-4 text-teal-600" />
+              Compare vs Ladders
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         </div>
       </section>
 
       {/* Markets Grid */}
-      <section className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold text-slate-900">Open Markets</h2>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {CATEGORIES.map((cat) => (
+      <section className="space-y-4 sm:space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900">Open Markets</h2>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+            {CATEGORIES.map(({ id, label, icon: Icon }) => (
               <button
-                key={cat.id}
-                onClick={() => setActiveCategory(cat.id)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                  activeCategory === cat.id
+                key={id}
+                onClick={() => setActiveCategory(id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold shrink-0 transition-all cursor-pointer ${
+                  activeCategory === id
                     ? "bg-teal-600 text-white shadow-xs"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                 }`}
               >
-                {cat.label}
+                <Icon className="w-3.5 h-3.5" />
+                {label}
               </button>
             ))}
           </div>
