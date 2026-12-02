@@ -23,6 +23,7 @@ type Config struct {
 	UsdcMint     string
 	HermesURL    string
 	FaucetSecret string // base58 or JSON-array 64-byte Solana keypair secret
+	HTTPClient   *http.Client
 }
 
 type FeedbackStore interface {
@@ -54,10 +55,16 @@ func NewServer(cfg Config, feedback FeedbackStore) *Server {
 	if cfg.HermesURL == "" {
 		cfg.HermesURL = "https://hermes.pyth.network"
 	}
+	hc := cfg.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 8 * time.Second}
+	}
+	solClient := solana.NewClient(cfg.SolanaRPCURL)
+	solClient.HTTPClient = hc
 	return &Server{
 		cfg:      cfg,
-		sol:      solana.NewClient(cfg.SolanaRPCURL),
-		http:     &http.Client{Timeout: 8 * time.Second},
+		sol:      solClient,
+		http:     hc,
 		feedback: feedback,
 	}
 }
@@ -116,24 +123,73 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const defaultMarketAuthority = "dtr4CSb1v2rLdqkNpnUDtF1bUAqdSkf2XR8yEdRotHh"
+
+var knownDevnetMarkets = []string{
+	"FDusYZWLYYxPrQwWpWvQ9iVCGJkYCXSXwTbePeaTeTKg",
+}
+
+func (s *Server) fetchMarkets(ctx context.Context) ([]*solana.MarketAccount, error) {
+	var accs []struct {
+		Pubkey string
+		Data   []byte
+	}
+	var err error
+	if !strings.Contains(s.cfg.SolanaRPCURL, "alchemy.com") {
+		accs, err = s.sol.GetProgramAccountsByDisc(ctx, s.cfg.ProgramID, "Market")
+	} else {
+		err = fmt.Errorf("use pda lookup")
+	}
+	if err != nil {
+		// Alchemy Free Tier blocks getProgramAccounts; use deterministic PDA getMultipleAccounts.
+		progID, pErr := solana.DecodePubkey(s.cfg.ProgramID)
+		authID, aErr := solana.DecodePubkey(defaultMarketAuthority)
+		if pErr != nil || aErr != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		pubkeys := make([]string, 0, 24)
+		for _, pk := range knownDevnetMarkets {
+			if !seen[pk] {
+				seen[pk] = true
+				pubkeys = append(pubkeys, pk)
+			}
+		}
+		for id := uint64(0); id < 20; id++ {
+			if pda, derr := solana.DeriveMarketPDA(progID, authID, id); derr == nil {
+				pk := solana.Base58Encode(pda[:])
+				if !seen[pk] {
+					seen[pk] = true
+					pubkeys = append(pubkeys, pk)
+				}
+			}
+		}
+		accs, err = s.sol.GetMultipleAccounts(ctx, pubkeys)
+		if err != nil {
+			return nil, err
+		}
+	}
+	markets := make([]*solana.MarketAccount, 0, len(accs))
+	for _, a := range accs {
+		m, decErr := solana.DecodeMarketAccount(a.Pubkey, a.Data)
+		if decErr != nil {
+			continue
+		}
+		markets = append(markets, m)
+	}
+	return markets, nil
+}
+
 func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.ProgramID == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"markets": []any{}})
 		return
 	}
-	accs, err := s.sol.GetProgramAccountsByDisc(r.Context(), s.cfg.ProgramID, "Market")
+	markets, err := s.fetchMarkets(r.Context())
 	if err != nil {
-		logJSON("error", "getProgramAccounts Market failed", map[string]any{"error": err.Error()})
-		writeError(w, http.StatusBadGateway, "failed to fetch devnet markets")
+		logJSON("error", "fetchMarkets failed", map[string]any{"error": err.Error()})
+		writeError(w, http.StatusBadGateway, "failed to fetch devnet markets: "+err.Error())
 		return
-	}
-	markets := make([]*solana.MarketAccount, 0, len(accs))
-	for _, a := range accs {
-		m, err := solana.DecodeMarketAccount(a.Pubkey, a.Data)
-		if err != nil {
-			continue
-		}
-		markets = append(markets, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"markets": markets})
 }
@@ -144,10 +200,45 @@ func (s *Server) handlePositionsByOwner(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, map[string]any{"positions": []any{}})
 		return
 	}
-	accs, err := s.sol.GetProgramAccountsByDisc(r.Context(), s.cfg.ProgramID, "Position")
+	var accs []struct {
+		Pubkey string
+		Data   []byte
+	}
+	var err error
+	if !strings.Contains(s.cfg.SolanaRPCURL, "alchemy.com") {
+		accs, err = s.sol.GetProgramAccountsByDisc(r.Context(), s.cfg.ProgramID, "Position")
+	} else {
+		err = fmt.Errorf("use pda lookup")
+	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
-		return
+		// Deterministic Position PDAs for all known markets
+		progID, pErr := solana.DecodePubkey(s.cfg.ProgramID)
+		if pErr != nil {
+			writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
+			return
+		}
+		markets, mErr := s.fetchMarkets(r.Context())
+		if mErr != nil {
+			writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
+			return
+		}
+		pubkeys := make([]string, 0, 32)
+		for _, m := range markets {
+			mPk, dErr := solana.DecodePubkey(m.Pubkey)
+			if dErr != nil {
+				continue
+			}
+			for idx := uint64(0); idx <= m.TradeCount && len(pubkeys) < 100; idx++ {
+				if pda, derr := solana.DerivePositionPDA(progID, mPk, idx); derr == nil {
+					pubkeys = append(pubkeys, solana.Base58Encode(pda[:]))
+				}
+			}
+		}
+		accs, err = s.sol.GetMultipleAccounts(r.Context(), pubkeys)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "failed to fetch devnet positions")
+			return
+		}
 	}
 	positions := make([]*solana.PositionAccount, 0)
 	for _, a := range accs {
@@ -228,12 +319,14 @@ func (s *Server) handlePythLatest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing feedId query param")
 		return
 	}
-	url := fmt.Sprintf("%s/v2/updates/price/latest?ids[]=%s&encoding=base64", strings.TrimRight(s.cfg.HermesURL, "/"), feedID)
+	url := fmt.Sprintf("%s/v2/updates/price/latest?ids%%5B%%5D=%s&encoding=base64", strings.TrimRight(s.cfg.HermesURL, "/"), feedID)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "xigma-api/1.0")
 	resp, err := s.http.Do(req)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "failed to reach Pyth Hermes")

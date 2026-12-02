@@ -290,10 +290,10 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
       <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Interactive Probability Curve</h2>
+            <h2 className="text-lg font-semibold text-slate-900">Shape Your Prediction</h2>
             <p className="text-xs text-slate-500">
-              Drag the <span className="text-teal-600 font-semibold">teal center handle</span> to shift mean or{" "}
-              <span className="text-teal-600 font-semibold">width handle</span> to change conviction.
+              Drag the <span className="text-teal-600 font-semibold">peak</span> to your target and the{" "}
+              <span className="text-teal-600 font-semibold">side handle</span> to set your confidence.
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs">
@@ -301,13 +301,13 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
               <span className="w-3 h-0.5 bg-slate-400 inline-block" /> Market
             </span>
             <span className="flex items-center gap-1.5 text-teal-700 font-medium">
-              <span className="w-3 h-0.5 bg-teal-600 inline-block" /> Your Curve
+              <span className="w-3 h-0.5 bg-teal-600 inline-block" /> Your View
             </span>
             <span className="flex items-center gap-1.5 text-emerald-700">
-              <span className="w-2.5 h-2.5 bg-emerald-500/30 inline-block rounded-xs" /> Gain
+              <span className="w-2.5 h-2.5 bg-emerald-500/30 inline-block rounded-xs" /> Win Zone
             </span>
             <span className="flex items-center gap-1.5 text-rose-700">
-              <span className="w-2.5 h-2.5 bg-rose-500/30 inline-block rounded-xs" /> Loss
+              <span className="w-2.5 h-2.5 bg-rose-500/30 inline-block rounded-xs" /> Loss Zone
             </span>
           </div>
         </div>
@@ -390,7 +390,7 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
           <div>
             <label className="flex justify-between text-xs text-slate-600 mb-1.5">
-              <span>Target Mean (μ)</span>
+              <span>Your Target</span>
               <span className="font-mono font-semibold text-slate-900">
                 {formatOutcome(toMu, scaleMode, unit)}
               </span>
@@ -407,9 +407,9 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
           </div>
           <div>
             <label className="flex justify-between text-xs text-slate-600 mb-1.5">
-              <span>Conviction Width (σ, min {sigmaMin.toFixed(3)})</span>
+              <span>Spread (Narrower = More Confident)</span>
               <span className="font-mono font-semibold text-slate-900">
-                {scaleMode === "log" ? `${(toSigma * 100).toFixed(2)}%` : `±${toSigma.toFixed(2)} ${unit}`}
+                {scaleMode === "log" ? `±${(toSigma * 100).toFixed(1)}%` : `±${toSigma.toFixed(1)} ${unit}`}
               </span>
             </label>
             <input
@@ -425,62 +425,58 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
         </div>
       </div>
 
-      {/* Right Column: Quote, Range Compiler & Trade Execution */}
+      {/* Right Column: Order Summary */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col justify-between gap-5">
         <div className="space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900">Trade Preview</h3>
+          <h3 className="text-lg font-semibold text-slate-900">Order Summary</h3>
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-sm">
             <div className="flex justify-between">
-              <span className="text-slate-600">Worst-case Loss (Collateral)</span>
+              <span className="text-slate-600">Max You Can Lose</span>
               <span className="font-mono font-medium text-slate-900">
                 {quote ? `$${formatUsd(quote.collateralMicro)}` : "—"}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-600">L2 Fee</span>
+              <span className="text-slate-600">Trading Fee</span>
               <span className="font-mono text-slate-700">
                 {quote ? `$${formatUsd(quote.feeMicro)}` : "—"}
               </span>
             </div>
             <div className="flex justify-between border-t border-slate-200 pt-2.5">
-              <span className="text-slate-900 font-semibold">Total Mock USDC</span>
+              <span className="text-slate-900 font-semibold">Total to Stake</span>
               <span className="font-mono text-teal-700 font-bold">
                 {quote ? `$${formatUsd(quote.totalInMicro)}` : "—"}
               </span>
             </div>
             <div className="flex justify-between text-xs">
-              <span className="text-slate-500">Est. Peak Gain at μ*</span>
+              <span className="text-slate-500">Max Potential Profit</span>
               <span className="font-mono font-medium text-emerald-700">+${formatUsd(maxProfit)}</span>
-            </div>
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-500">Per-position Cap</span>
-              <span className="font-mono text-slate-500">${formatUsd(market.maxPositionCollateral)}</span>
             </div>
           </div>
 
-          {/* Range Probability Compiler */}
+          {/* Range Checker */}
           <div className="bg-teal-50/50 border border-teal-100 rounded-xl p-4 space-y-2.5">
-            <div className="text-xs font-semibold text-teal-900">Implied Range Probability</div>
+            <div className="text-xs font-semibold text-teal-900">Chance of Landing Between</div>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="number"
                 value={rangeLow}
                 onChange={(e) => setRangeLow(Number(e.target.value))}
                 className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900"
-                placeholder="Low $"
+                placeholder="Low"
               />
               <input
                 type="number"
                 value={rangeHigh}
                 onChange={(e) => setRangeHigh(Number(e.target.value))}
                 className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900"
-                placeholder="High $"
+                placeholder="High"
               />
             </div>
             <div className="flex justify-between text-xs text-slate-600">
               <span>Market: {(pRangeBefore * 100).toFixed(1)}%</span>
-              <span className="text-teal-700 font-semibold">Yours: {(pRangeAfter * 100).toFixed(1)}%</span>
+              <span className="text-teal-700 font-semibold">Your View: {(pRangeAfter * 100).toFixed(1)}%</span>
             </div>
           </div>
 
@@ -496,14 +492,14 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
           )}
           {txSig && (
             <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 break-all">
-              Trade submitted!{" "}
+              Trade placed!{" "}
               <a
                 href={`https://explorer.solana.com/tx/${txSig}?cluster=devnet`}
                 target="_blank"
                 rel="noreferrer"
                 className="underline font-semibold"
               >
-                View on Explorer ↗
+                View receipt ↗
               </a>
             </div>
           )}
@@ -517,8 +513,8 @@ export function CurveTrader({ market }: { market: MarketDTO }) {
           {!address
             ? "Connect Wallet to Trade"
             : submitting
-              ? "Signing Devnet Tx..."
-              : "Sign & Trade on Devnet"}
+              ? "Confirming Trade..."
+              : "Place Trade"}
         </button>
       </div>
     </div>

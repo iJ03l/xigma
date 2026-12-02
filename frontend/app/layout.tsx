@@ -17,7 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Navbar />
           <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8">{children}</main>
           <footer className="border-t border-slate-200 bg-slate-50/70 py-6 text-center text-xs text-slate-500">
-            Xigma · Solana Devnet Mechanism Demo (Mock USDC, Unaudited) · Built with Paradigm Distribution Markets & pm-AMM Time Decay
+            Xigma · Solana Testnet Demo (Free Mock USDC)
           </footer>
         </WalletProvider>
       </body>

@@ -68,19 +68,16 @@ export default function ComparePage() {
     <div className="space-y-8">
       <div>
         <h1 className="text-3xl font-bold text-slate-900">
-          5 Trades on World vs 1 on Xigma
+          5 Trades on a Ladder vs 1 on Xigma
         </h1>
         <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-          Paste World.xyz strike prices and implied probabilities by hand (manual reference only).
-          Xigma fits a Gaussian curve via probit regression{" "}
-          <code className="text-teal-700 bg-teal-50 px-1 rounded">Φ⁻¹(pᵢ) = (μ − ln Kᵢ)/σ</code>{" "}
-          and shows where discrete strikes sit off-curve.
+          Paste Yes/No prices from any strike ladder (like World.xyz) to see the single curve that matches them — and where individual strikes are mispriced.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h2 className="text-base font-semibold text-slate-900">Paste World Strikes (Strike, P)</h2>
+          <h2 className="text-base font-semibold text-slate-900">Paste Strike Prices (Price, Chance)</h2>
           <textarea
             rows={8}
             value={rawText}
@@ -97,34 +94,34 @@ export default function ComparePage() {
             disabled={loading}
             className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            {loading ? "Fitting Probit Curve..." : "Fit Xigma Curve"}
+            {loading ? "Calculating..." : "Compare on Xigma"}
           </button>
         </div>
 
         <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
           {!fit ? (
             <div className="h-64 flex items-center justify-center text-sm text-slate-400">
-              Click &quot;Fit Xigma Curve&quot; to compare World&apos;s strike ladder against a single Xigma curve.
+              Click &quot;Compare on Xigma&quot; to see how one curve replaces multiple Yes/No bets.
             </div>
           ) : (
             <>
               <div className="grid grid-cols-3 gap-4">
                 <div className="bg-teal-50/70 border border-teal-100 rounded-xl p-3">
-                  <div className="text-xs text-teal-800">Fitted Mean Price</div>
+                  <div className="text-xs text-teal-800">Expected Price</div>
                   <div className="text-lg font-bold font-mono text-teal-950">
                     ${Math.exp(fit.mu).toFixed(2)}
                   </div>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <div className="text-xs text-slate-500">Implied Volatility (σ)</div>
+                  <div className="text-xs text-slate-500">Typical Swing</div>
                   <div className="text-lg font-bold font-mono text-slate-900">
-                    {(fit.sigma * 100).toFixed(2)}%
+                    ±{(fit.sigma * 100).toFixed(1)}%
                   </div>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                  <div className="text-xs text-slate-500">Probit R²</div>
+                  <div className="text-xs text-slate-500">Curve Match</div>
                   <div className="text-lg font-bold font-mono text-slate-900">
-                    {fit.rSquared.toFixed(4)}
+                    {(fit.rSquared * 100).toFixed(1)}%
                   </div>
                 </div>
               </div>
@@ -133,10 +130,10 @@ export default function ComparePage() {
                 <table className="w-full text-xs text-left">
                   <thead className="border-b border-slate-200 text-slate-500">
                     <tr>
-                      <th className="py-2">Strike ($)</th>
-                      <th className="py-2">World P(X &gt; K)</th>
-                      <th className="py-2">Xigma Curve P</th>
-                      <th className="py-2">Residual (Off-Curve)</th>
+                      <th className="py-2">Price Level</th>
+                      <th className="py-2">Ladder Chance</th>
+                      <th className="py-2">Xigma Curve</th>
+                      <th className="py-2">Gap</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-mono">
@@ -153,7 +150,7 @@ export default function ComparePage() {
                           }`}
                         >
                           {pt.residual >= 0 ? "+" : ""}
-                          {(pt.residual * 100).toFixed(2)}%
+                          {(pt.residual * 100).toFixed(1)}%
                         </td>
                       </tr>
                     ))}
@@ -162,11 +159,10 @@ export default function ComparePage() {
               </div>
 
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600">
-                <strong className="text-slate-900">Execution comparison:</strong> Expressing a
-                range view across {fit.usedCount} strikes on a binary ladder requires{" "}
-                <strong>{fit.usedCount} separate orders & spreads</strong> (leaving off-curve
-                inconsistencies). On Xigma, shifting (μ, σ) updates every implied strike in{" "}
-                <strong className="text-teal-700">1 atomic Solana transaction</strong>.
+                <strong className="text-slate-900">Why one curve is simpler:</strong> Betting across{" "}
+                {fit.usedCount} price levels on a Yes/No ladder takes{" "}
+                <strong>{fit.usedCount} separate trades</strong>. On Xigma, you express the whole range in{" "}
+                <strong className="text-teal-700">1 trade</strong>.
               </div>
             </>
           )}

@@ -65,37 +65,37 @@ export default function FaucetPage() {
     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Devnet Faucet</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Get Test Funds</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Get devnet SOL for transaction fees and mint 1,000 Mock USDC to test curve trading.
+            Claim free test SOL for network fees and 1,000 test USDC to try trading on Xigma.
           </p>
         </div>
 
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-1.5">
-          <div className="font-semibold text-slate-900">Step 1: Devnet SOL (Gas)</div>
+          <div className="font-semibold text-slate-900">Step 1: Get Test SOL</div>
           <p className="text-slate-600">
-            Use the{" "}
+            Visit the{" "}
             <a
               href="https://faucet.solana.com/"
               target="_blank"
               rel="noreferrer"
               className="text-teal-700 font-semibold underline"
             >
-              Solana Public Devnet Faucet ↗
+              Solana Test Faucet ↗
             </a>{" "}
-            to fund your Phantom, Solflare, or Devnet Burner address.
+            to add a little free SOL to your wallet for transaction fees.
           </p>
         </div>
 
         <div className="space-y-3">
           <label className="block text-xs font-semibold text-slate-700">
-            Step 2: Mint 1,000 Mock USDC (Devnet SPL)
+            Step 2: Get 1,000 Test USDC
           </label>
           <input
             type="text"
             value={walletInput || address || ""}
             onChange={(e) => setWalletInput(e.target.value)}
-            placeholder="Paste Solana devnet wallet address..."
+            placeholder="Paste your wallet address..."
             className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-mono text-slate-900"
           />
           <button
@@ -103,7 +103,7 @@ export default function FaucetPage() {
             onClick={() => void handleMintUsdc()}
             className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            {loading ? "Minting Mock USDC..." : "Mint 1,000 Mock USDC"}
+            {loading ? "Sending Test USDC..." : "Get 1,000 Test USDC"}
           </button>
           {faucetMsg && (
             <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 break-all">
@@ -118,21 +118,21 @@ export default function FaucetPage() {
         </div>
       </div>
 
-      {/* Tester Feedback Form */}
+      {/* Feedback Form */}
       <form
         onSubmit={(e) => void handleFeedback(e)}
         className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4"
       >
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Tester Feedback (Devnet Demo)</h2>
+          <h2 className="text-xl font-bold text-slate-900">Share Feedback</h2>
           <p className="text-xs text-slate-500 mt-1">
-            After your first curve trade, share quick honest notes (saved to Cloudflare D1).
+            Tried placing a forecast? Let us know what worked and what felt confusing.
           </p>
         </div>
 
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">
-            1. What would you trade with this?
+            1. What markets would you want to trade?
           </label>
           <input
             type="text"
@@ -143,7 +143,7 @@ export default function FaucetPage() {
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">
-            2. What was confusing?
+            2. Was anything confusing?
           </label>
           <input
             type="text"
@@ -154,7 +154,7 @@ export default function FaucetPage() {
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">
-            3. Would you use it with real money?
+            3. Would you use this with real money?
           </label>
           <input
             type="text"
@@ -168,12 +168,12 @@ export default function FaucetPage() {
           type="submit"
           className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors cursor-pointer"
         >
-          Submit Feedback
+          Send Feedback
         </button>
 
         {fbSent && (
           <div className="text-xs text-teal-800 bg-teal-50 border border-teal-200 rounded-xl p-3">
-            Thank you! Your tester feedback was recorded.
+            Thank you! Your feedback was saved.
           </div>
         )}
       </form>

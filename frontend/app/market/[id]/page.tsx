@@ -73,7 +73,7 @@ export default function MarketDetailPage() {
   }, [market?.pythFeedId]);
 
   if (!market) {
-    return <div className="text-sm text-slate-500">Loading devnet market...</div>;
+    return <div className="text-sm text-slate-500">Loading market...</div>;
   }
 
   const scaleMode = market.scaleMode ?? "log";
@@ -93,9 +93,9 @@ export default function MarketDetailPage() {
       });
       const signed = await signTransaction(tx);
       const sig = await getConnection().sendRawTransaction(signed.serialize());
-      setActionMsg(`Resolved via Pyth PriceUpdateV2! Tx: ${sig}`);
+      setActionMsg(`Market settled! Transaction: ${sig}`);
     } catch (e) {
-      setActionErr(e instanceof Error ? e.message : "Pyth resolve failed");
+      setActionErr(e instanceof Error ? e.message : "Settlement failed");
     } finally {
       setBusy(false);
     }
@@ -114,9 +114,9 @@ export default function MarketDetailPage() {
       });
       const signed = await signTransaction(tx);
       const sig = await getConnection().sendRawTransaction(signed.serialize());
-      setActionMsg(`Resolved via Devnet Admin Fallback! Tx: ${sig}`);
+      setActionMsg(`Market settled! Transaction: ${sig}`);
     } catch (e) {
-      setActionErr(e instanceof Error ? e.message : "Admin resolve failed");
+      setActionErr(e instanceof Error ? e.message : "Settlement failed");
     } finally {
       setBusy(false);
     }
@@ -135,13 +135,21 @@ export default function MarketDetailPage() {
       });
       const signed = await signTransaction(tx);
       const sig = await getConnection().sendRawTransaction(signed.serialize());
-      setActionMsg(`Claimed position #${pos.index}! Tx: ${sig}`);
+      setActionMsg(`Payout claimed! Transaction: ${sig}`);
     } catch (e) {
       setActionErr(e instanceof Error ? e.message : "Claim failed");
     } finally {
       setBusy(false);
     }
   };
+
+  const closesAt = new Date(market.expiry * 1000).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 
   return (
     <div className="space-y-6">
@@ -153,20 +161,20 @@ export default function MarketDetailPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
             {market.label ?? `Market #${market.marketId}`}
           </h1>
-          <p className="text-xs text-slate-500 font-mono mt-0.5">
-            {market.pubkey} · Expiry: {new Date(market.expiry * 1000).toUTCString()}
+          <p className="text-xs text-slate-500 mt-1">
+            Closes {closesAt} · {market.status === "resolved" ? "Settled" : "Open for trading"}
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           {pythPrice && (
             <div className="px-4 py-2 rounded-xl bg-teal-50 border border-teal-200 text-right">
-              <div className="text-[11px] font-medium text-teal-800">Pyth Live Oracle</div>
+              <div className="text-[11px] font-medium text-teal-800">Live Price</div>
               <div className="text-sm font-bold font-mono text-teal-950">{pythPrice}</div>
             </div>
           )}
           <div className="px-4 py-2 rounded-xl bg-slate-50 border border-slate-200 text-right">
-            <div className="text-[11px] font-medium text-slate-500">Pool Center / Backing</div>
+            <div className="text-[11px] font-medium text-slate-500">Market Forecast · Pool</div>
             <div className="text-sm font-bold font-mono text-slate-900">
               {formatOutcome(market.mu, scaleMode, unit)} · ${formatUsd(market.b)}
             </div>
@@ -176,72 +184,80 @@ export default function MarketDetailPage() {
 
       <CurveTrader market={market} />
 
-      {/* Settlement & Claim Panel */}
+      {/* Resolution & Payouts */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Settlement & Claims</h2>
+            <h2 className="text-base font-semibold text-slate-900">Resolution & Payouts</h2>
             <p className="text-xs text-slate-500">
-              Settle after expiry via Pyth <code className="font-mono">PriceUpdateV2</code> (preferred) or devnet admin fallback.
+              {market.status === "resolved"
+                ? "This market has settled. Claim any winning payouts below."
+                : "After this market closes, it settles to the final price and winning forecasts can claim payouts."}
             </p>
           </div>
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-            Status: {market.status.toUpperCase()}
-            {market.adminResolved ? " (Devnet Admin Fallback)" : ""}
+            {market.status === "resolved" ? "Settled" : "Open"}
           </span>
         </div>
 
         {market.status === "active" ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
-              <div className="text-xs font-semibold text-slate-800">Pyth Oracle Resolve</div>
-              <input
-                type="text"
-                value={priceUpdatePubkey}
-                onChange={(e) => setPriceUpdatePubkey(e.target.value)}
-                placeholder="Posted PriceUpdateV2 account pubkey..."
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
-              />
-              <button
-                disabled={!address || !priceUpdatePubkey || busy || scaleMode !== "log"}
-                onClick={() => void handlePythResolve()}
-                className="w-full py-2 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
-              >
-                Resolve via Pyth
-              </button>
-            </div>
+          <details className="group">
+            <summary className="text-xs font-semibold text-teal-700 cursor-pointer hover:underline select-none">
+              Settle this market (available after close)
+            </summary>
+            <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {scaleMode === "log" && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-800">Settle with Live Price Feed</div>
+                  <input
+                    type="text"
+                    value={priceUpdatePubkey}
+                    onChange={(e) => setPriceUpdatePubkey(e.target.value)}
+                    placeholder="Price update account address..."
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
+                  />
+                  <button
+                    disabled={!address || !priceUpdatePubkey || busy}
+                    onClick={() => void handlePythResolve()}
+                    className="w-full py-2 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Settle Market
+                  </button>
+                </div>
+              )}
 
-            <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-2.5">
-              <div className="text-xs font-semibold text-amber-900">
-                Devnet-Only Admin Resolve Fallback {isAuthority ? "(You are Authority)" : "(Authority Only)"}
-              </div>
-              <input
-                type="number"
-                step="any"
-                value={adminValue}
-                onChange={(e) => setAdminValue(e.target.value)}
-                placeholder={`Final value in ${unit} (e.g. ${scaleMode === "log" ? "150.25" : "220"})`}
-                className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
-              />
-              <button
-                disabled={!address || !adminValue || busy}
-                onClick={() => void handleAdminResolve()}
-                className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
-              >
-                Admin Resolve (Devnet Only)
-              </button>
+              {isAuthority && (
+                <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-amber-900">Manual Settlement (Admin)</div>
+                  <input
+                    type="number"
+                    step="any"
+                    value={adminValue}
+                    onChange={(e) => setAdminValue(e.target.value)}
+                    placeholder={`Final value in ${unit}`}
+                    className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
+                  />
+                  <button
+                    disabled={!address || !adminValue || busy}
+                    onClick={() => void handleAdminResolve()}
+                    className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Settle Manually
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
+          </details>
         ) : (
           <div className="space-y-3">
             <div className="text-sm text-slate-700">
-              Resolved outcome:{" "}
+              Final outcome:{" "}
               <strong className="font-mono text-teal-700">
                 {formatOutcome(market.finalX, scaleMode, unit)}
               </strong>
             </div>
             {positions.length === 0 ? (
-              <div className="text-xs text-slate-500">No claimable positions for your wallet on this market.</div>
+              <div className="text-xs text-slate-500">You have no payouts to claim in this market.</div>
             ) : (
               <div className="space-y-2">
                 {positions.map((p) => (
@@ -249,8 +265,8 @@ export default function MarketDetailPage() {
                     key={p.pubkey}
                     className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs"
                   >
-                    <span className="font-mono text-slate-700">
-                      Position #{p.index} · Collateral ${formatUsd(p.collateral)}
+                    <span className="font-medium text-slate-700">
+                      Trade #{p.index + 1} · Staked ${formatUsd(p.collateral)}
                     </span>
                     <button
                       disabled={p.claimed || busy}

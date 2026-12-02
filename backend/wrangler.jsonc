@@ -10,11 +10,17 @@
     "traces": { "enabled": true, "head_sampling_rate": 0.1 }
   },
   "vars": {
-    "SOLANA_RPC_URL": "https://api.devnet.solana.com",
     "PYTH_HERMES_URL": "https://hermes.pyth.network",
     "XIGMA_PROGRAM_ID": "EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H",
     "MOCK_USDC_MINT": "Amu7YkizdUpSz7sxwTZoDHuFeYWTkgbqckNP5tGbCZ4S"
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "xigma-feedback",
+      "database_id": "3211ed4e-b046-4570-9254-9f956996edb4"
+    }
+  ],
   "build": {
     "command": "npm run build"
   }

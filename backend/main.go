@@ -9,6 +9,7 @@ import (
 	"github.com/syumai/workers-go"
 	"github.com/syumai/workers-go/cloudflare"
 	_ "github.com/syumai/workers-go/cloudflare/d1"
+	"github.com/syumai/workers-go/cloudflare/fetch"
 )
 
 type d1FeedbackStore struct {
@@ -72,6 +73,7 @@ func main() {
 		UsdcMint:     cloudflare.Getenv("MOCK_USDC_MINT"),
 		HermesURL:    cloudflare.Getenv("PYTH_HERMES_URL"),
 		FaucetSecret: cloudflare.Getenv("FAUCET_AUTHORITY_SECRET"),
+		HTTPClient:   fetch.NewClient().HTTPClient(fetch.RedirectModeFollow),
 	}
 
 	var store api.FeedbackStore = &memFeedbackStore{}

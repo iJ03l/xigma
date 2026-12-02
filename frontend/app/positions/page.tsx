@@ -68,9 +68,9 @@ export default function PositionsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Your Positions</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">My Trades</h1>
         <p className="text-sm text-slate-600 mt-1">
-          Open and claimed curve trades for your connected devnet wallet.
+          Your active and settled forecasts.
         </p>
       </div>
 
@@ -87,13 +87,16 @@ export default function PositionsPage() {
 
       {!address ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-          Connect a wallet or Devnet Burner in the top bar to view positions.
+          Connect your wallet in the top bar to see your trades.
         </div>
       ) : loading ? (
-        <div className="text-sm text-slate-500">Loading devnet positions...</div>
+        <div className="text-sm text-slate-500">Loading your trades...</div>
       ) : positions.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-          No positions found for <span className="font-mono">{address}</span> yet.
+          You have not placed any trades yet.{" "}
+          <Link href="/" className="text-teal-700 font-semibold hover:underline">
+            Browse markets →
+          </Link>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -109,7 +112,7 @@ export default function PositionsPage() {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800">
-                    {p.kind.toUpperCase()} #{p.index}
+                    {p.kind === "lp" ? "Liquidity" : `Forecast #${p.index + 1}`}
                   </span>
                   <span className="text-xs font-medium text-slate-500">
                     {p.claimed ? "Claimed" : market?.status === "resolved" ? "Ready to Claim" : "Open"}
@@ -117,29 +120,29 @@ export default function PositionsPage() {
                 </div>
                 <Link
                   href={`/market/${p.market}`}
-                  className="block text-xs font-mono text-teal-700 hover:underline truncate"
+                  className="block text-sm font-semibold text-slate-900 hover:text-teal-700 truncate"
                 >
-                  Market: {p.market}
+                  {market?.label ?? `Market #${market?.marketId ?? ""}`}
                 </Link>
                 <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-slate-100">
                   <div>
-                    <div className="text-slate-500">From Curve</div>
+                    <div className="text-slate-500">Before</div>
                     <div className="font-mono font-semibold text-slate-900">
                       {formatOutcome(p.fromMu, scaleMode, unit)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">To Curve</div>
+                    <div className="text-slate-500">Your Forecast</div>
                     <div className="font-mono font-semibold text-teal-700">
                       {formatOutcome(p.toMu, scaleMode, unit)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Collateral Locked</div>
+                    <div className="text-slate-500">Amount Staked</div>
                     <div className="font-mono text-slate-900">${formatUsd(p.collateral)}</div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Fee Paid</div>
+                    <div className="text-slate-500">Fee</div>
                     <div className="font-mono text-slate-700">${formatUsd(p.feePaid)}</div>
                   </div>
                 </div>

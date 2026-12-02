@@ -11,7 +11,7 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="bg-teal-50 border-b border-teal-100 text-teal-900 text-xs py-1.5 px-4 text-center font-medium">
-        SOLANA DEVNET ONLY · Mock USDC, unaudited hackathon mechanism demo
+        Testnet Demo · Play with free Mock USDC (no real money)
       </div>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <div className="flex items-center gap-8">
@@ -31,19 +31,19 @@ export function Navbar() {
               href="/compare"
               className="px-3.5 py-1.5 rounded-full text-sm font-medium text-slate-700 hover:bg-white hover:text-teal-700 hover:shadow-xs transition-all"
             >
-              Compare World
+              Compare
             </Link>
             <Link
               href="/faucet"
               className="px-3.5 py-1.5 rounded-full text-sm font-medium text-slate-700 hover:bg-white hover:text-teal-700 hover:shadow-xs transition-all"
             >
-              Faucet
+              Free USDC
             </Link>
             <Link
               href="/positions"
               className="px-3.5 py-1.5 rounded-full text-sm font-medium text-slate-700 hover:bg-white hover:text-teal-700 hover:shadow-xs transition-all"
             >
-              Positions
+              My Trades
             </Link>
           </nav>
         </div>

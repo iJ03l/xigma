@@ -149,6 +149,20 @@ func DeriveAssociatedTokenAddress(owner, mint [32]byte) ([32]byte, error) {
 	return pda, err
 }
 
+func DeriveMarketPDA(programID, authority [32]byte, marketID uint64) ([32]byte, error) {
+	var idBytes [8]byte
+	binary.LittleEndian.PutUint64(idBytes[:], marketID)
+	pda, _, err := FindProgramAddress([][]byte{[]byte("market"), authority[:], idBytes[:]}, programID)
+	return pda, err
+}
+
+func DerivePositionPDA(programID, market [32]byte, index uint64) ([32]byte, error) {
+	var idxBytes [8]byte
+	binary.LittleEndian.PutUint64(idxBytes[:], index)
+	pda, _, err := FindProgramAddress([][]byte{[]byte("position"), market[:], idxBytes[:]}, programID)
+	return pda, err
+}
+
 // AccountDiscriminator computes Anchor's 8-byte account discriminator: sha256("account:<Name>")[0..8]
 func AccountDiscriminator(name string) [8]byte {
 	sum := sha256.Sum256([]byte("account:" + name))
@@ -591,6 +605,52 @@ func (c *Client) GetProgramAccountsByDisc(ctx context.Context, programID, accoun
 			Pubkey string
 			Data   []byte
 		}{Pubkey: it.Pubkey, Data: b})
+	}
+	return out, nil
+}
+
+func (c *Client) GetMultipleAccounts(ctx context.Context, pubkeys []string) ([]struct {
+	Pubkey string
+	Data   []byte
+}, error) {
+	if len(pubkeys) == 0 {
+		return nil, nil
+	}
+	params := []any{
+		pubkeys,
+		map[string]any{
+			"encoding":   "base64",
+			"commitment": "confirmed",
+		},
+	}
+	res, err := c.call(ctx, "getMultipleAccounts", params)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Value []*struct {
+			Data []string `json:"data"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal(res, &parsed); err != nil {
+		return nil, err
+	}
+	out := make([]struct {
+		Pubkey string
+		Data   []byte
+	}, 0, len(parsed.Value))
+	for i, acc := range parsed.Value {
+		if acc == nil || len(acc.Data) == 0 || i >= len(pubkeys) {
+			continue
+		}
+		b, err := base64.StdEncoding.DecodeString(acc.Data[0])
+		if err != nil {
+			continue
+		}
+		out = append(out, struct {
+			Pubkey string
+			Data   []byte
+		}{Pubkey: pubkeys[i], Data: b})
 	}
 	return out, nil
 }
