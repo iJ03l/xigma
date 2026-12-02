@@ -284,7 +284,7 @@ func (s *Server) fetchEnrichedMarkets(ctx context.Context, includeSettled bool) 
 	s.cacheMu.Lock()
 	s.marketsCache[includeSettled] = cachedMarkets{
 		data:      enriched,
-		expiresAt: time.Now().Add(8 * time.Second),
+		expiresAt: time.Now().Add(30 * time.Second),
 	}
 	s.cacheMu.Unlock()
 	return enriched, nil

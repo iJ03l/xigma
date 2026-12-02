@@ -3,6 +3,28 @@ import { env } from "cloudflare:workers";
 async function proxyToGoWorker(request: Request): Promise<Response> {
   try {
     const url = new URL(request.url);
+    const isCacheableGet =
+      request.method === "GET" &&
+      (url.pathname === "/api/markets" || url.pathname.endsWith("/polymarket"));
+
+    // Check Cloudflare Edge Cache first for instant (~20ms) responses
+    const edgeCache =
+      isCacheableGet && typeof caches !== "undefined"
+        ? (caches as unknown as { default?: Cache }).default
+        : undefined;
+    const cacheKey = isCacheableGet ? new Request(url.toString(), { method: "GET" }) : undefined;
+
+    if (edgeCache && cacheKey) {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        return new Response(cached.body, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers: new Headers(cached.headers),
+        });
+      }
+    }
+
     const headers = new Headers();
     const contentType = request.headers.get("content-type");
     if (contentType) headers.set("content-type", contentType);
@@ -27,11 +49,21 @@ async function proxyToGoWorker(request: Request): Promise<Response> {
       const target = new URL(url.pathname + url.search, fallbackBase);
       res = await fetch(new Request(target.toString(), init));
     }
-    return new Response(res.body, {
+
+    const outHeaders = new Headers(res.headers);
+    if (isCacheableGet && res.ok) {
+      outHeaders.set("Cache-Control", "public, s-maxage=20, max-age=10, stale-while-revalidate=60");
+    }
+    const out = new Response(res.body, {
       status: res.status,
       statusText: res.statusText,
-      headers: new Headers(res.headers),
+      headers: outHeaders,
     });
+
+    if (edgeCache && cacheKey && res.ok) {
+      await edgeCache.put(cacheKey, out.clone());
+    }
+    return out;
   } catch (err) {
     return Response.json(
       { error: err instanceof Error ? err.message : String(err) },
