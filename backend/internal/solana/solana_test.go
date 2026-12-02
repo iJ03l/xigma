@@ -65,7 +65,7 @@ func TestDecodeMarketAndPosition(t *testing.T) {
 		t.Fatalf("unexpected decoded market: %+v", m)
 	}
 
-	pData := make([]byte, 187)
+	pData := make([]byte, 178)
 	pDisc := AccountDiscriminator("Position")
 	copy(pData[:8], pDisc[:])
 	binary.LittleEndian.PutUint64(pData[72:80], 7) // index
@@ -76,5 +76,15 @@ func TestDecodeMarketAndPosition(t *testing.T) {
 	}
 	if p.Index != 7 || p.Kind != "trader" {
 		t.Fatalf("unexpected decoded position: %+v", p)
+	}
+
+	prog, _ := DecodePubkey("EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H")
+	m3, _ := DecodePubkey("3rgqryHVjztsAgT6QShP7CwuDeGivZt4ZY9aZRzE8UMx")
+	pda, err := DerivePositionPDA(prog, m3, 1)
+	if err != nil {
+		t.Fatalf("DerivePositionPDA failed: %v", err)
+	}
+	if got := Base58Encode(pda[:]); got != "B2Sj2Fbvs6nxHd7jseGRVWHg3LWvEHEhPFQwtMMoNNSQ" {
+		t.Fatalf("Position PDA mismatch: got %s", got)
 	}
 }

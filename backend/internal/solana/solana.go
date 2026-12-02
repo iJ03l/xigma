@@ -295,7 +295,7 @@ func DecodeMarketAccount(pubkey string, data []byte) (*MarketAccount, error) {
 }
 
 func DecodePositionAccount(pubkey string, data []byte) (*PositionAccount, error) {
-	if len(data) < 187 {
+	if len(data) < 178 {
 		return nil, fmt.Errorf("position account too short: %d", len(data))
 	}
 	disc := AccountDiscriminator("Position")
