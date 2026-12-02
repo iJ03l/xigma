@@ -45,6 +45,76 @@ func (d *d1FeedbackStore) List(ctx context.Context) ([]api.FeedbackItem, error) 
 	return out, rows.Err()
 }
 
+type d1MarketStore struct {
+	db *sql.DB
+}
+
+func (d *d1MarketStore) List(ctx context.Context) ([]api.MarketMeta, error) {
+	rows, err := d.db.QueryContext(
+		ctx,
+		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, resolved_value, resolve_tx FROM polymarket_markets ORDER BY market_id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]api.MarketMeta, 0)
+	for rows.Next() {
+		var m api.MarketMeta
+		var resVal sql.NullFloat64
+		var resTx sql.NullString
+		if err := rows.Scan(
+			&m.MarketPubkey, &m.MarketID, &m.PolymarketSlug, &m.PolymarketEventID,
+			&m.Title, &m.Category, &m.ScaleMode, &m.Unit, &m.LadderType, &resVal, &resTx,
+		); err != nil {
+			return nil, err
+		}
+		if resVal.Valid {
+			v := resVal.Float64
+			m.ResolvedValue = &v
+		}
+		if resTx.Valid {
+			m.ResolveTx = resTx.String
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (d *d1MarketStore) Get(ctx context.Context, pubkey string) (*api.MarketMeta, error) {
+	row := d.db.QueryRowContext(
+		ctx,
+		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, resolved_value, resolve_tx FROM polymarket_markets WHERE market_pubkey = ?`,
+		pubkey,
+	)
+	var m api.MarketMeta
+	var resVal sql.NullFloat64
+	var resTx sql.NullString
+	if err := row.Scan(
+		&m.MarketPubkey, &m.MarketID, &m.PolymarketSlug, &m.PolymarketEventID,
+		&m.Title, &m.Category, &m.ScaleMode, &m.Unit, &m.LadderType, &resVal, &resTx,
+	); err != nil {
+		return nil, err
+	}
+	if resVal.Valid {
+		v := resVal.Float64
+		m.ResolvedValue = &v
+	}
+	if resTx.Valid {
+		m.ResolveTx = resTx.String
+	}
+	return &m, nil
+}
+
+func (d *d1MarketStore) MarkResolved(ctx context.Context, pubkey string, val float64, txSig string) error {
+	_, err := d.db.ExecContext(
+		ctx,
+		`UPDATE polymarket_markets SET resolved_value = ?, resolve_tx = ? WHERE market_pubkey = ?`,
+		val, txSig, pubkey,
+	)
+	return err
+}
+
 type memFeedbackStore struct {
 	mu    sync.Mutex
 	items []api.FeedbackItem
@@ -79,6 +149,7 @@ func main() {
 	var store api.FeedbackStore = &memFeedbackStore{}
 	if db, err := sql.Open("d1", "DB"); err == nil {
 		store = &d1FeedbackStore{db: db}
+		cfg.MarketStore = &d1MarketStore{db: db}
 	}
 
 	srv := api.NewServer(cfg, store)

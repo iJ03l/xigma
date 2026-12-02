@@ -116,11 +116,18 @@ export default function HomePage() {
                 href={`/market/${m.pubkey}`}
                 className="group block bg-white border border-slate-200 rounded-2xl p-6 shadow-xs hover:shadow-md hover:border-teal-300 transition-all"
               >
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-100 capitalize">
-                    {m.category === "other" ? "Sports" : m.category ?? "Crypto"}
-                  </span>
-                  <span className="text-xs text-slate-500">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-100 capitalize">
+                      {m.category === "other" ? "Trending" : m.category ?? "Crypto"}
+                    </span>
+                    {m.polymarketSlug && (
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                        Polymarket
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-xs text-slate-500 shrink-0">
                     Closes {new Date(m.expiry * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                   </span>
                 </div>

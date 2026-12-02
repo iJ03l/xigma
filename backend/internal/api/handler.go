@@ -14,16 +14,39 @@ import (
 	"time"
 
 	"github.com/iJ03l/xigma/backend/internal/amm"
+	"github.com/iJ03l/xigma/backend/internal/polymarket"
 	"github.com/iJ03l/xigma/backend/internal/solana"
 )
+
+type MarketMeta struct {
+	MarketPubkey      string   `json:"marketPubkey"`
+	MarketID          uint64   `json:"marketId"`
+	PolymarketSlug    string   `json:"polymarketSlug"`
+	PolymarketEventID string   `json:"polymarketEventId"`
+	Title             string   `json:"title"`
+	Category          string   `json:"category"`
+	ScaleMode         string   `json:"scaleMode"`
+	Unit              string   `json:"unit"`
+	LadderType        string   `json:"ladderType"`
+	ResolvedValue     *float64 `json:"resolvedValue,omitempty"`
+	ResolveTx         string   `json:"resolveTx,omitempty"`
+}
+
+type MarketStore interface {
+	List(ctx context.Context) ([]MarketMeta, error)
+	Get(ctx context.Context, pubkey string) (*MarketMeta, error)
+	MarkResolved(ctx context.Context, pubkey string, val float64, txSig string) error
+}
 
 type Config struct {
 	SolanaRPCURL string
 	ProgramID    string
 	UsdcMint     string
 	HermesURL    string
+	GammaURL     string
 	FaucetSecret string // base58 or JSON-array 64-byte Solana keypair secret
 	HTTPClient   *http.Client
+	MarketStore  MarketStore
 }
 
 type FeedbackStore interface {
@@ -32,13 +55,13 @@ type FeedbackStore interface {
 }
 
 type FeedbackItem struct {
-	ID            int64  `json:"id"`
-	Wallet        string `json:"wallet"`
-	MarketPubkey  string `json:"marketPubkey"`
-	Q1WhatTrade   string `json:"q1WhatTrade"`
-	Q2Confusing   string `json:"q2Confusing"`
-	Q3RealMoney   string `json:"q3RealMoney"`
-	CreatedAt     int64  `json:"createdAt"`
+	ID           int64  `json:"id"`
+	Wallet       string `json:"wallet"`
+	MarketPubkey string `json:"marketPubkey"`
+	Q1WhatTrade  string `json:"q1WhatTrade"`
+	Q2Confusing  string `json:"q2Confusing"`
+	Q3RealMoney  string `json:"q3RealMoney"`
+	CreatedAt    int64  `json:"createdAt"`
 }
 
 type Server struct {
@@ -46,6 +69,7 @@ type Server struct {
 	sol      *solana.Client
 	http     *http.Client
 	feedback FeedbackStore
+	markets  MarketStore
 }
 
 func NewServer(cfg Config, feedback FeedbackStore) *Server {
@@ -54,6 +78,9 @@ func NewServer(cfg Config, feedback FeedbackStore) *Server {
 	}
 	if cfg.HermesURL == "" {
 		cfg.HermesURL = "https://hermes.pyth.network"
+	}
+	if cfg.GammaURL == "" {
+		cfg.GammaURL = polymarket.DefaultGammaURL
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
@@ -66,6 +93,7 @@ func NewServer(cfg Config, feedback FeedbackStore) *Server {
 		sol:      solClient,
 		http:     hc,
 		feedback: feedback,
+		markets:  cfg.MarketStore,
 	}
 }
 
@@ -74,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/markets", s.handleListMarkets)
 	mux.HandleFunc("GET /api/markets/{market}/trades", s.handleMarketTrades)
+	mux.HandleFunc("GET /api/markets/{market}/polymarket", s.handleMarketPolymarket)
+	mux.HandleFunc("POST /api/markets/{market}/resolve-polymarket", s.handleResolvePolymarket)
 	mux.HandleFunc("GET /api/positions/{owner}", s.handlePositionsByOwner)
 	mux.HandleFunc("GET /api/balance/{owner}", s.handleOwnerBalance)
 	mux.HandleFunc("POST /api/quote", s.handleQuote)
@@ -129,7 +159,40 @@ const defaultMarketAuthority = "dtr4CSb1v2rLdqkNpnUDtF1bUAqdSkf2XR8yEdRotHh"
 
 var knownDevnetMarkets = []string{}
 
+type EnrichedMarket struct {
+	*solana.MarketAccount
+	Label          string   `json:"label,omitempty"`
+	Unit           string   `json:"unit,omitempty"`
+	PolymarketSlug string   `json:"polymarketSlug,omitempty"`
+	PolymarketURL  string   `json:"polymarketUrl,omitempty"`
+	LadderType     string   `json:"ladderType,omitempty"`
+	ResolvedValue  *float64 `json:"resolvedValue,omitempty"`
+	ResolveTx      string   `json:"resolveTx,omitempty"`
+}
+
 func (s *Server) fetchMarkets(ctx context.Context) ([]*solana.MarketAccount, error) {
+	// If D1 has registered Polymarket markets, fetch those exact pubkeys first!
+	if s.markets != nil {
+		if metas, err := s.markets.List(ctx); err == nil && len(metas) > 0 {
+			pks := make([]string, 0, len(metas))
+			for _, mt := range metas {
+				pks = append(pks, mt.MarketPubkey)
+			}
+			accs, aErr := s.sol.GetMultipleAccounts(ctx, pks)
+			if aErr == nil && len(accs) > 0 {
+				out := make([]*solana.MarketAccount, 0, len(accs))
+				for _, a := range accs {
+					if m, decErr := solana.DecodeMarketAccount(a.Pubkey, a.Data); decErr == nil {
+						out = append(out, m)
+					}
+				}
+				if len(out) > 0 {
+					return out, nil
+				}
+			}
+		}
+	}
+
 	var accs []struct {
 		Pubkey string
 		Data   []byte
@@ -141,21 +204,30 @@ func (s *Server) fetchMarkets(ctx context.Context) ([]*solana.MarketAccount, err
 		err = fmt.Errorf("use pda lookup")
 	}
 	if err != nil {
-		// Alchemy Free Tier blocks getProgramAccounts; use deterministic PDA getMultipleAccounts.
 		progID, pErr := solana.DecodePubkey(s.cfg.ProgramID)
 		authID, aErr := solana.DecodePubkey(defaultMarketAuthority)
 		if pErr != nil || aErr != nil {
 			return nil, err
 		}
 		seen := map[string]bool{}
-		pubkeys := make([]string, 0, 24)
+		pubkeys := make([]string, 0, 32)
 		for _, pk := range knownDevnetMarkets {
 			if !seen[pk] {
 				seen[pk] = true
 				pubkeys = append(pubkeys, pk)
 			}
 		}
-		for id := uint64(0); id < 20; id++ {
+		// Scan Polymarket-seeded IDs (101..120) and legacy IDs (1..10)
+		for id := uint64(101); id <= 120; id++ {
+			if pda, derr := solana.DeriveMarketPDA(progID, authID, id); derr == nil {
+				pk := solana.Base58Encode(pda[:])
+				if !seen[pk] {
+					seen[pk] = true
+					pubkeys = append(pubkeys, pk)
+				}
+			}
+		}
+		for id := uint64(1); id <= 10; id++ {
 			if pda, derr := solana.DeriveMarketPDA(progID, authID, id); derr == nil {
 				pk := solana.Base58Encode(pda[:])
 				if !seen[pk] {
@@ -191,7 +263,113 @@ func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "failed to fetch devnet markets: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"markets": markets})
+
+	metaMap := map[string]MarketMeta{}
+	if s.markets != nil {
+		if metas, mErr := s.markets.List(r.Context()); mErr == nil {
+			for _, mt := range metas {
+				metaMap[mt.MarketPubkey] = mt
+			}
+		}
+	}
+
+	enriched := make([]EnrichedMarket, 0, len(markets))
+	for _, m := range markets {
+		em := EnrichedMarket{MarketAccount: m}
+		if mt, ok := metaMap[m.Pubkey]; ok {
+			em.Label = mt.Title
+			em.Unit = mt.Unit
+			em.PolymarketSlug = mt.PolymarketSlug
+			em.PolymarketURL = "https://polymarket.com/event/" + mt.PolymarketSlug
+			em.LadderType = mt.LadderType
+			em.ResolvedValue = mt.ResolvedValue
+			em.ResolveTx = mt.ResolveTx
+		}
+		enriched = append(enriched, em)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"markets": enriched})
+}
+
+func (s *Server) handleMarketPolymarket(w http.ResponseWriter, r *http.Request) {
+	marketPkStr := r.PathValue("market")
+	if marketPkStr == "" || s.markets == nil {
+		writeError(w, http.StatusNotFound, "no Polymarket link for this market")
+		return
+	}
+	meta, err := s.markets.Get(r.Context(), marketPkStr)
+	if err != nil || meta == nil || meta.PolymarketSlug == "" {
+		writeError(w, http.StatusNotFound, "no Polymarket link for this market")
+		return
+	}
+	ev, err := polymarket.FetchEventBySlug(r.Context(), s.http, s.cfg.GammaURL, meta.PolymarketSlug)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch Polymarket event: "+err.Error())
+		return
+	}
+	summary := polymarket.SummarizeEvent(ev, meta.LadderType, meta.ScaleMode)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"meta":       meta,
+		"polymarket": summary,
+	})
+}
+
+func (s *Server) handleResolvePolymarket(w http.ResponseWriter, r *http.Request) {
+	marketPkStr := r.PathValue("market")
+	if marketPkStr == "" || s.markets == nil {
+		writeError(w, http.StatusNotFound, "market not linked to Polymarket")
+		return
+	}
+	meta, err := s.markets.Get(r.Context(), marketPkStr)
+	if err != nil || meta == nil || meta.PolymarketSlug == "" {
+		writeError(w, http.StatusNotFound, "market not linked to Polymarket")
+		return
+	}
+	ev, err := polymarket.FetchEventBySlug(r.Context(), s.http, s.cfg.GammaURL, meta.PolymarketSlug)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch Polymarket event: "+err.Error())
+		return
+	}
+	summary := polymarket.SummarizeEvent(ev, meta.LadderType, meta.ScaleMode)
+	if !summary.Resolved || summary.ResolvedValue == nil {
+		writeError(w, http.StatusConflict, "Polymarket event has not resolved yet")
+		return
+	}
+
+	priv, err := parseFaucetSecret(s.cfg.FaucetSecret)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "resolver authority not configured")
+		return
+	}
+	progID, err := solana.DecodePubkey(s.cfg.ProgramID)
+	mPk, mErr := solana.DecodePubkey(marketPkStr)
+	if err != nil || mErr != nil {
+		writeError(w, http.StatusBadRequest, "invalid program or market address")
+		return
+	}
+	bh, err := s.sol.GetLatestBlockhash(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to get devnet blockhash")
+		return
+	}
+	finalVal := *summary.ResolvedValue
+	finalValE6 := int64(math.Round(finalVal * 1_000_000))
+	txB64, err := solana.BuildSignedAdminResolveTx(priv, progID, mPk, finalValE6, bh)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	sig, err := s.sol.SendTransaction(r.Context(), txB64)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "on-chain settlement failed: "+err.Error())
+		return
+	}
+	_ = s.markets.MarkResolved(r.Context(), marketPkStr, finalVal, sig)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"resolved":      true,
+		"finalValue":    finalVal,
+		"signature":     sig,
+		"polymarketUrl": summary.URL,
+	})
 }
 
 func (s *Server) handlePositionsByOwner(w http.ResponseWriter, r *http.Request) {

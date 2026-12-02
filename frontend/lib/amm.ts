@@ -43,6 +43,11 @@ export interface MarketDTO {
   category?: "crypto" | "political" | "macro" | "other";
   unit?: string;
   label?: string;
+  polymarketSlug?: string;
+  polymarketUrl?: string;
+  ladderType?: "above" | "bucket";
+  resolvedValue?: number;
+  resolveTx?: string;
 }
 
 export interface PositionDTO {
@@ -160,6 +165,8 @@ export function formatOutcome(x: number, scaleMode: "log" | "linear" = "log", un
   if (scaleMode === "log") return formatPrice(x);
   if (unit === "%") return `${x.toFixed(2)}%`;
   if (unit === "seats") return `${Math.round(x)} seats`;
+  if (unit === "bps") return `${x >= 0 ? "+" : ""}${Math.round(x)} bps`;
+  if (unit === "tweets") return `${Math.round(x)} tweets`;
   return `${x.toFixed(1)} ${unit}`;
 }
 

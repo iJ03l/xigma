@@ -512,6 +512,60 @@ func BuildSignedFaucetTx(
 	return base64.StdEncoding.EncodeToString(tx.Bytes()), ata, nil
 }
 
+// BuildSignedAdminResolveTx builds & signs an Anchor `admin_resolve(final_value_e6: i64)`
+// transaction so the backend Polymarket Oracle Relay can settle a devnet market once Polymarket resolves.
+func BuildSignedAdminResolveTx(
+	authorityKey ed25519.PrivateKey,
+	programID [32]byte,
+	marketPubkey [32]byte,
+	finalValueE6 int64,
+	recentBlockhash [32]byte,
+) (string, error) {
+	if len(authorityKey) != ed25519.PrivateKeySize {
+		return "", errors.New("invalid ed25519 private key length")
+	}
+	var authority [32]byte
+	copy(authority[:], authorityKey.Public().(ed25519.PublicKey))
+
+	// Anchor global:admin_resolve discriminator (8 bytes) + final_value_e6 (i64 LE) = 16 bytes
+	discSum := sha256.Sum256([]byte("global:admin_resolve"))
+	ixData := make([]byte, 16)
+	copy(ixData[0:8], discSum[:8])
+	binary.LittleEndian.PutUint64(ixData[8:16], uint64(finalValueE6))
+
+	// Canonical account order: [authority (signer, ro), market (nonsigner, w), programID (nonsigner, ro)]
+	accounts := [][32]byte{authority, marketPubkey, programID}
+
+	var msg bytes.Buffer
+	msg.WriteByte(1) // numRequiredSignatures
+	msg.WriteByte(0) // numReadonlySignedAccounts (fee payer must be writable)
+	msg.WriteByte(1) // numReadonlyUnsignedAccounts (programID)
+
+	appendCompactU16(&msg, len(accounts))
+	for _, pk := range accounts {
+		msg.Write(pk[:])
+	}
+	msg.Write(recentBlockhash[:])
+
+	appendCompactU16(&msg, 1) // 1 instruction
+	msg.WriteByte(2)          // programID index
+	appendCompactU16(&msg, 2) // 2 accounts
+	msg.WriteByte(0)          // authority
+	msg.WriteByte(1)          // market
+	appendCompactU16(&msg, len(ixData))
+	msg.Write(ixData)
+
+	msgBytes := msg.Bytes()
+	sig := ed25519.Sign(authorityKey, msgBytes)
+
+	var tx bytes.Buffer
+	appendCompactU16(&tx, 1)
+	tx.Write(sig)
+	tx.Write(msgBytes)
+
+	return base64.StdEncoding.EncodeToString(tx.Bytes()), nil
+}
+
 // ============================================================================
 // Minimal Solana JSON-RPC Client
 // ============================================================================

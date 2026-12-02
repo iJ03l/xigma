@@ -21,11 +21,34 @@ import {
   getConnection,
 } from "../../../lib/tx";
 
+interface PolymarketStrike {
+  marketId: string;
+  label: string;
+  value: number;
+  yesProb: number;
+  closed: boolean;
+  resolved: boolean;
+}
+
+interface PolymarketSummary {
+  eventId: string;
+  slug: string;
+  title: string;
+  url: string;
+  endDate: string;
+  closed: boolean;
+  resolved: boolean;
+  resolvedValue?: number;
+  impliedMu: number;
+  impliedSigma: number;
+  strikes: PolymarketStrike[];
+}
+
 export default function MarketDetailPage() {
   const params = useParams<{ id: string }>();
   const { address, signTransaction } = useWallet();
   const [market, setMarket] = useState<MarketDTO | null>(null);
-  const [pythPrice, setPythPrice] = useState<string | null>(null);
+  const [polySummary, setPolySummary] = useState<PolymarketSummary | null>(null);
   const [positions, setPositions] = useState<PositionDTO[]>([]);
   const [marketTrades, setMarketTrades] = useState<PositionDTO[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -56,6 +79,13 @@ export default function MarketDetailPage() {
         setMarketTrades(d.trades ?? []);
       })
       .catch(() => setMarketTrades([]));
+
+    fetch(`/api/markets/${params.id}/polymarket`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { polymarket?: PolymarketSummary } | null) => {
+        if (d?.polymarket) setPolySummary(d.polymarket);
+      })
+      .catch(() => {});
   }, [params.id, refreshTick]);
 
   useEffect(() => {
@@ -67,20 +97,6 @@ export default function MarketDetailPage() {
       })
       .catch(() => setPositions([]));
   }, [address, market, refreshTick]);
-
-  useEffect(() => {
-    if (!market?.pythFeedId || /^0+$/.test(market.pythFeedId)) return;
-    fetch(`/api/pyth/latest?feedId=${market.pythFeedId}`)
-      .then((r) => r.json())
-      .then((d: { parsed?: Array<{ price?: { price: string; expo: number } }> }) => {
-        const p = d.parsed?.[0]?.price;
-        if (p) {
-          const val = Number(p.price) * Math.pow(10, p.expo);
-          setPythPrice(`$${val.toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
-        }
-      })
-      .catch(() => {});
-  }, [market?.pythFeedId]);
 
   if (!market) {
     return <div className="text-sm text-slate-500">Loading market...</div>;
@@ -153,6 +169,28 @@ export default function MarketDetailPage() {
     }
   };
 
+  const handlePolymarketResolve = async () => {
+    setBusy(true);
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/markets/${market.pubkey}/resolve-polymarket`, {
+        method: "POST",
+      });
+      const data = (await res.json()) as { signature?: string; finalValue?: number; error?: string };
+      if (!res.ok) {
+        setActionErr(data.error ?? "Polymarket settlement not available yet");
+        return;
+      }
+      setActionMsg(`Settled via Polymarket (${data.finalValue})! Tx: ${data.signature}`);
+      setRefreshTick((t) => t + 1);
+    } catch (e) {
+      setActionErr(e instanceof Error ? e.message : "Settlement failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const closesAt = new Date(market.expiry * 1000).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
@@ -171,20 +209,34 @@ export default function MarketDetailPage() {
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
             {market.label ?? `Market #${market.marketId}`}
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Closes {closesAt} · {market.status === "resolved" ? "Settled" : "Open for trading"}
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
+            <span>
+              Closes {closesAt} · {market.status === "resolved" ? "Settled" : "Open for trading"}
+            </span>
+            {(polySummary?.url || market.polymarketUrl) && (
+              <a
+                href={polySummary?.url ?? market.polymarketUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-teal-700 font-semibold hover:underline"
+              >
+                View on Polymarket ↗
+              </a>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {pythPrice && (
+        <div className="flex flex-wrap items-center gap-3">
+          {polySummary && (
             <div className="px-4 py-2 rounded-xl bg-teal-50 border border-teal-200 text-right">
-              <div className="text-[11px] font-medium text-teal-800">Live Price</div>
-              <div className="text-sm font-bold font-mono text-teal-950">{pythPrice}</div>
+              <div className="text-[11px] font-medium text-teal-800">Polymarket Forecast</div>
+              <div className="text-sm font-bold font-mono text-teal-950">
+                {formatOutcome(polySummary.impliedMu, scaleMode, unit)}
+              </div>
             </div>
           )}
           <div className="px-4 py-2 rounded-xl bg-slate-50 border border-slate-200 text-right">
-            <div className="text-[11px] font-medium text-slate-500">Market Forecast · Pool</div>
+            <div className="text-[11px] font-medium text-slate-500">Xigma Forecast · Pool</div>
             <div className="text-sm font-bold font-mono text-slate-900">
               {formatOutcome(market.mu, scaleMode, unit)} · ${formatUsd(market.b)}
             </div>
@@ -248,6 +300,40 @@ export default function MarketDetailPage() {
         )}
       </div>
 
+      {polySummary && polySummary.strikes.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Polymarket Live Reference</h2>
+              <p className="text-xs text-slate-500">
+                Live Yes probabilities from Polymarket used to seed and resolve this market.
+              </p>
+            </div>
+            <a
+              href={polySummary.url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs font-semibold text-teal-700 hover:underline"
+            >
+              Polymarket Event ↗
+            </a>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {polySummary.strikes.slice(0, 10).map((s) => (
+              <div
+                key={s.marketId}
+                className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-center gap-2"
+              >
+                <span className="font-medium text-slate-700">{s.label}</span>
+                <span className="font-mono font-semibold text-teal-700">
+                  {(s.yesProb * 100).toFixed(1)}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Resolution & Payouts */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -255,63 +341,75 @@ export default function MarketDetailPage() {
             <h2 className="text-base font-semibold text-slate-900">Resolution & Payouts</h2>
             <p className="text-xs text-slate-500">
               {market.status === "resolved"
-                ? "This market has settled. Claim any winning payouts below."
-                : "After this market closes, it settles to the final price and winning forecasts can claim payouts."}
+                ? "This market has settled via Polymarket. Claim any winning payouts below."
+                : "Once Polymarket resolves this event, click below to settle on Solana and unlock payouts."}
             </p>
           </div>
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-            {market.status === "resolved" ? "Settled" : "Open"}
+            {market.status === "resolved" ? "Settled" : polySummary?.resolved ? "Ready to Settle" : "Open"}
           </span>
         </div>
 
         {market.status === "active" ? (
-          <details className="group">
-            <summary className="text-xs font-semibold text-teal-700 cursor-pointer hover:underline select-none">
-              Settle this market (available after close)
-            </summary>
-            <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
-              {scaleMode === "log" && (
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
-                  <div className="text-xs font-semibold text-slate-800">Settle with Live Price Feed</div>
-                  <input
-                    type="text"
-                    value={priceUpdatePubkey}
-                    onChange={(e) => setPriceUpdatePubkey(e.target.value)}
-                    placeholder="Price update account address..."
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
-                  />
-                  <button
-                    disabled={!address || !priceUpdatePubkey || busy}
-                    onClick={() => void handlePythResolve()}
-                    className="w-full py-2 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Settle Market
-                  </button>
-                </div>
-              )}
+          <div className="space-y-3">
+            {market.polymarketSlug && (
+              <button
+                disabled={busy}
+                onClick={() => void handlePolymarketResolve()}
+                className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer transition-colors"
+              >
+                {busy ? "Checking Polymarket..." : "Settle via Polymarket Oracle"}
+              </button>
+            )}
 
-              {isAuthority && (
-                <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-2.5">
-                  <div className="text-xs font-semibold text-amber-900">Manual Settlement (Admin)</div>
-                  <input
-                    type="number"
-                    step="any"
-                    value={adminValue}
-                    onChange={(e) => setAdminValue(e.target.value)}
-                    placeholder={`Final value in ${unit}`}
-                    className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
-                  />
-                  <button
-                    disabled={!address || !adminValue || busy}
-                    onClick={() => void handleAdminResolve()}
-                    className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Settle Manually
-                  </button>
-                </div>
-              )}
-            </div>
-          </details>
+            <details className="group">
+              <summary className="text-xs font-medium text-slate-500 cursor-pointer hover:text-slate-800 select-none">
+                Advanced settlement options
+              </summary>
+              <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
+                {scaleMode === "log" && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+                    <div className="text-xs font-semibold text-slate-800">Settle with Live Price Feed</div>
+                    <input
+                      type="text"
+                      value={priceUpdatePubkey}
+                      onChange={(e) => setPriceUpdatePubkey(e.target.value)}
+                      placeholder="Price update account address..."
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
+                    />
+                    <button
+                      disabled={!address || !priceUpdatePubkey || busy}
+                      onClick={() => void handlePythResolve()}
+                      className="w-full py-2 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Settle Market
+                    </button>
+                  </div>
+                )}
+
+                {isAuthority && (
+                  <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-2.5">
+                    <div className="text-xs font-semibold text-amber-900">Manual Settlement (Admin)</div>
+                    <input
+                      type="number"
+                      step="any"
+                      value={adminValue}
+                      onChange={(e) => setAdminValue(e.target.value)}
+                      placeholder={`Final value in ${unit}`}
+                      className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-mono text-slate-900"
+                    />
+                    <button
+                      disabled={!address || !adminValue || busy}
+                      onClick={() => void handleAdminResolve()}
+                      className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Settle Manually
+                    </button>
+                  </div>
+                )}
+              </div>
+            </details>
+          </div>
         ) : (
           <div className="space-y-3">
             <div className="text-sm text-slate-700">
