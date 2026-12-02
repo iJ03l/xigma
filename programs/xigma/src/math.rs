@@ -275,6 +275,8 @@ pub fn sqrt_fp(x: i128) -> Result<i128> {
 }
 
 /// Fixed-point exp(x) for I80F48 via range reduction x = n * ln(2) + r, |r| <= ln(2)/2.
+/// Optimized for Solana SBF CU: uses precomputed INV_LN_2 (no i128 div) and native i128
+/// multiply-shift in the Horner loop (|r| < 2^47, |term| < 2^49 => |r*term| < 2^96 << 2^127).
 pub fn exp_fp(x: i128) -> Result<i128> {
     if x <= EXP_MIN_X {
         return Ok(0);
@@ -286,20 +288,38 @@ pub fn exp_fp(x: i128) -> Result<i128> {
         return Ok(ONE);
     }
 
-    // n = round(x / ln(2))
+    // 1 / ln(2) in I80F48 = round((1 / ln(2)) * 2^48)
+    const INV_LN_2: i128 = 406_082_563_632_203;
+    // n = round(x / ln(2)) without i128 software division
     let half_ln2 = LN_2 >> 1;
-    let n: i32 = if x >= 0 {
-        ((x + half_ln2) / LN_2) as i32
+    let adj = if x >= 0 { x + half_ln2 } else { x - half_ln2 };
+    let prod = mul_fp(adj, INV_LN_2)?;
+    let n: i32 = (if prod >= 0 {
+        prod >> FRAC_BITS
     } else {
-        ((x - half_ln2) / LN_2) as i32
-    };
+        -((-prod) >> FRAC_BITS)
+    }) as i32;
     let r = x - (n as i128) * LN_2;
 
-    // Horner's method for exp(r) = 1 + r * (1 + r/2 * (1 + r/3 * ...)) up to degree 11
+    // Precomputed reciprocals ONE / k for k = 1..=10 (degree 10 error on |r|<=0.35 is < 1e-12)
+    const INV_K: [i128; 10] = [
+        ONE,
+        ONE / 2,
+        ONE / 3,
+        ONE / 4,
+        ONE / 5,
+        ONE / 6,
+        ONE / 7,
+        ONE / 8,
+        ONE / 9,
+        ONE / 10,
+    ];
+
+    // Native i128 Horner loop: zero U256 calls, zero divisions!
     let mut term = ONE;
-    for k in (1i128..=11).rev() {
-        let r_div_k = r / k;
-        term = ONE + mul_fp(r_div_k, term)?;
+    for k in (0..10).rev() {
+        let r_div_k = (r * INV_K[k]) >> FRAC_BITS;
+        term = ONE + ((r_div_k * term) >> FRAC_BITS);
     }
 
     if n >= 0 {
@@ -385,15 +405,25 @@ pub fn compute_peak_fp(k: i128, sigma: i128) -> Result<i128> {
     div_fp(num, root_s)
 }
 
+/// Fast curve eval using precomputed inv_sigma = 1 / sigma (avoids 256-bit division inside grid loops).
+#[inline]
+pub fn eval_curve_fast_fp(x: i128, mu: i128, inv_sigma: i128, peak: i128) -> Result<i128> {
+    let diff = x - mu;
+    let z = mul_fp(diff, inv_sigma)?;
+    let z2 = mul_fp(z, z)?;
+    let exponent = -(z2 >> 1);
+    if exponent <= EXP_MIN_X {
+        return Ok(0);
+    }
+    let e = exp_fp(exponent)?;
+    mul_fp(peak, e)
+}
+
 /// Evaluate Gaussian pool curve f(x) = A * exp(-0.5 * ((x - mu)/sigma)^2)
 #[inline]
 pub fn eval_curve_with_peak_fp(x: i128, mu: i128, sigma: i128, peak: i128) -> Result<i128> {
-    let diff = x - mu;
-    let z = div_fp(diff, sigma)?;
-    let z2 = mul_fp(z, z)?;
-    let exponent = -(z2 >> 1);
-    let e = exp_fp(exponent)?;
-    mul_fp(peak, e)
+    let inv_sigma = div_fp(ONE, sigma)?;
+    eval_curve_fast_fp(x, mu, inv_sigma, peak)
 }
 
 pub fn eval_curve_fp(x: i128, mu: i128, sigma: i128, k: i128) -> Result<i128> {
@@ -477,11 +507,14 @@ pub fn verify_max_loss_certificate_fp(
     let step = span / (intervals as i128);
     let x_start = from_mu - half_width;
 
+    let inv_from_sigma = div_fp(ONE, from_sigma)?;
+    let inv_to_sigma = div_fp(ONE, to_sigma)?;
+
     let mut grid_max: i128 = 0;
     let mut x = x_start;
     for _ in 0..=intervals {
-        let f_val = eval_curve_with_peak_fp(x, from_mu, from_sigma, peak_old)?;
-        let g_val = eval_curve_with_peak_fp(x, to_mu, to_sigma, peak_new)?;
+        let f_val = eval_curve_fast_fp(x, from_mu, inv_from_sigma, peak_old)?;
+        let g_val = eval_curve_fast_fp(x, to_mu, inv_to_sigma, peak_new)?;
         let d = f_val - g_val;
         if d > grid_max {
             grid_max = d;
@@ -490,9 +523,9 @@ pub fn verify_max_loss_certificate_fp(
     }
 
     // Curvature bound M = A_f / sigma_f^2 + A_g / sigma_g^2
-    let sf_sq = mul_fp(from_sigma, from_sigma)?;
-    let sg_sq = mul_fp(to_sigma, to_sigma)?;
-    let m_bound = div_fp(peak_old, sf_sq)? + div_fp(peak_new, sg_sq)?;
+    let inv_sf_sq = mul_fp(inv_from_sigma, inv_from_sigma)?;
+    let inv_sg_sq = mul_fp(inv_to_sigma, inv_to_sigma)?;
+    let m_bound = mul_fp(peak_old, inv_sf_sq)? + mul_fp(peak_new, inv_sg_sq)?;
     let step_sq = mul_fp(step, step)?;
     let curvature_slack = mul_fp(m_bound, step_sq)? >> 3; // M * h^2 / 8
 
@@ -500,8 +533,8 @@ pub fn verify_max_loss_certificate_fp(
     let tail_bound = mul_fp(peak_old, exp_fp(-32 * ONE)?)?;
 
     // Loss at trader's x_hint
-    let f_hint = eval_curve_with_peak_fp(x_hint, from_mu, from_sigma, peak_old)?;
-    let g_hint = eval_curve_with_peak_fp(x_hint, to_mu, to_sigma, peak_new)?;
+    let f_hint = eval_curve_fast_fp(x_hint, from_mu, inv_from_sigma, peak_old)?;
+    let g_hint = eval_curve_fast_fp(x_hint, to_mu, inv_to_sigma, peak_new)?;
     let hint_loss = (f_hint - g_hint).max(0);
 
     let grid_upper = (grid_max + curvature_slack).max(tail_bound);

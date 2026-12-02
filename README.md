@@ -11,6 +11,17 @@ Xigma is a Gaussian distribution prediction market on **Solana devnet** (mock US
 - **Next.js Frontend (`frontend/`)** — `vinext` + `@cloudflare/vite-plugin` + Tailwind v4 on **Cloudflare Workers Free Tier** with a Service Binding (`API`) to `xigma-api`, interactive draggable SVG bell curve, `/compare` manual World strike-ladder fitter, `/faucet`, and `/positions`.
 - **Math & Fuzz Harness (`math/`)** — Reference floating-point engine, 100,000-pair brute-force max-loss fuzz test (0 violations), 500-market multi-trade solvency property test, and static vs dynamic LP-loss Monte Carlo (`-64.14%` static vs `-8.49%` dynamic at $\gamma = 0.5$).
 
+## Solana Devnet Deployment & Measured Compute Units
+
+- **Program ID:** `EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H` ([Explorer](https://explorer.solana.com/address/EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H?cluster=devnet))
+- **Mock USDC Mint (6 decimals):** `Amu7YkizdUpSz7sxwTZoDHuFeYWTkgbqckNP5tGbCZ4S` ([Mint Tx](https://explorer.solana.com/tx/2P51yfzNo8x2fQ5Vn4G6ZQfKi7aPXaTX87VfmwTNaJs2AGW6Msi1NFiHXLEJxpc7FMjZXnhn9BuqEJBahXBQPX1v?cluster=devnet))
+- **Sample Devnet Market PDA:** `FDusYZWLYYxPrQwWpWvQ9iVCGJkYCXSXwTbePeaTeTKg`
+
+| Instruction | Measured CU (Devnet) | Tx Fee | Explorer Link |
+|---|---|---|---|
+| `init_market` | **44,493 CU** | 5,000 lamports (0.000005 SOL) | [Tx](https://explorer.solana.com/tx/5VdDyvzz5L2wcvPS6Cbeuoa2qBgN29KANtkJ4VchrJ8sCuWbjC1H2PA8DjhAZMbR9DRCehutZzAz2xaQSuPHN7Cc?cluster=devnet) |
+| `trade` (full 64–96 pt certificate) | **550,464 CU** | 5,000 lamports (0.000005 SOL) | [Tx](https://explorer.solana.com/tx/2oknZvMZV2yH4yRUeap6nfMu6i33R3F9KM76s4gn6oPQwa4jRt8AF6xCE7pXWGbozwTkg1r4t7MoVbY59QCJrFSC?cluster=devnet) |
+
 ## Credits & Prior Art
 
 - **Paradigm**, *Distribution Markets* (Dave White, Dec 2024) and *pm-AMM* (Moallemi & Robinson, Nov 2024).
