@@ -57,6 +57,16 @@ pub struct TradeParams {
     pub expected_from_sigma: i128,
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
+pub struct TradeSizedParams {
+    pub new_mu: i128,
+    pub new_sigma: i128,
+    pub x_hint: i128,
+    pub stake_micro: u64,
+    pub expected_from_mu: i128,
+    pub expected_from_sigma: i128,
+}
+
 #[program]
 pub mod xigma {
     use super::*;
@@ -239,6 +249,149 @@ pub mod xigma {
         pos.to_mu = params.new_mu;
         pos.to_sigma = params.new_sigma;
         pos.k = k_at_trade;
+        pos.collateral = collateral;
+        pos.fee_paid = fee;
+        pos.claimed = false;
+        pos.bump = ctx.bumps.position;
+
+        Ok(())
+    }
+
+    /// Fixed-stake curve trade: trader specifies an exact USDC stake_micro,
+    /// and their position k scales proportionally while target level & spread stay independent.
+    pub fn trade_sized(ctx: Context<Trade>, params: TradeSizedParams) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let market = &mut ctx.accounts.market;
+
+        require!(!market.paused, XigmaError::MarketPaused);
+        require!(market.status == MarketStatus::Active, XigmaError::MarketNotActive);
+        require!(now < market.expiry - TRADING_CUTOFF_SECS, XigmaError::TradingClosed);
+        require!(params.stake_micro > 0, XigmaError::InvalidParams);
+
+        require!(
+            market.mu == params.expected_from_mu && market.sigma == params.expected_from_sigma,
+            XigmaError::SlippageExceeded
+        );
+
+        accrue_market_internal(market, now)?;
+
+        let sigma_min = compute_sigma_min_fp(market.k, market.b)?;
+        require!(params.new_sigma >= sigma_min, XigmaError::SigmaBelowMin);
+        require!(params.new_sigma >= market.sigma / 3, XigmaError::SigmaNarrowingTooAggressive);
+
+        let from_mu = market.mu;
+        let from_sigma = market.sigma;
+        let unit_collateral = verify_max_loss_certificate_fp(
+            from_mu,
+            from_sigma,
+            params.new_mu,
+            params.new_sigma,
+            market.k,
+            params.x_hint,
+            64,
+            96,
+        )?;
+        let unit_fee = compute_fee_fp(
+            from_mu,
+            from_sigma,
+            params.new_mu,
+            params.new_sigma,
+            market.k,
+            market.fee_rate,
+        )?;
+        require!(unit_collateral > 0, XigmaError::InvalidParams);
+
+        let unit_total = unit_collateral
+            .checked_add(unit_fee)
+            .ok_or(XigmaError::MathOverflow)?;
+        let total_in = params.stake_micro;
+        let collateral = ((total_in as u128)
+            .checked_mul(unit_collateral as u128)
+            .and_then(|v| v.checked_div(unit_total as u128))
+            .ok_or(XigmaError::MathOverflow)?) as u64;
+        require!(collateral > 0, XigmaError::InvalidParams);
+        let fee = total_in
+            .checked_sub(collateral)
+            .ok_or(XigmaError::MathOverflow)?;
+
+        require!(collateral <= market.max_position_collateral, XigmaError::PositionCapExceeded);
+        let new_vault_amount = ctx
+            .accounts
+            .vault
+            .amount
+            .checked_add(total_in)
+            .ok_or(XigmaError::MathOverflow)?;
+        require!(new_vault_amount <= market.max_market_vault, XigmaError::MarketCapExceeded);
+
+        // Scale position k = market.k * collateral / unit_collateral (capped at 10x pool k for solvency)
+        let k_pos_u128 = (market.k as u128)
+            .checked_mul(collateral as u128)
+            .and_then(|v| v.checked_div(unit_collateral as u128))
+            .ok_or(XigmaError::MathOverflow)?;
+        let max_k_u128 = (market.k as u128)
+            .checked_mul(10)
+            .ok_or(XigmaError::MathOverflow)?;
+        require!(k_pos_u128 > 0 && k_pos_u128 <= max_k_u128, XigmaError::PositionCapExceeded);
+        let k_pos = i128::try_from(k_pos_u128).map_err(|_| error!(XigmaError::MathOverflow))?;
+
+        if total_in > 0 {
+            let cpi_accounts = Transfer {
+                from: ctx.accounts.trader_usdc.to_account_info(),
+                to: ctx.accounts.vault.to_account_info(),
+                authority: ctx.accounts.trader.to_account_info(),
+            };
+            let cpi_ctx = CpiContext::new(ctx.accounts.token_program.to_account_info(), cpi_accounts);
+            token::transfer(cpi_ctx, total_in)?;
+        }
+
+        // Shift market consensus proportionally to min(1, collateral / unit_collateral)
+        let alpha_fp = if collateral >= unit_collateral {
+            ONE
+        } else {
+            div_fp(from_u64(collateral), from_u64(unit_collateral))?
+        };
+        let d_mu = params
+            .new_mu
+            .checked_sub(from_mu)
+            .ok_or(XigmaError::MathOverflow)?;
+        let d_sig = params
+            .new_sigma
+            .checked_sub(from_sigma)
+            .ok_or(XigmaError::MathOverflow)?;
+        let next_mu = from_mu
+            .checked_add(mul_fp(alpha_fp, d_mu)?)
+            .ok_or(XigmaError::MathOverflow)?;
+        let next_sigma = from_sigma
+            .checked_add(mul_fp(alpha_fp, d_sig)?)
+            .ok_or(XigmaError::MathOverflow)?;
+
+        let next_index = market
+            .trade_count
+            .checked_add(1)
+            .ok_or(XigmaError::MathOverflow)?;
+
+        market.mu = next_mu;
+        market.sigma = next_sigma;
+        market.trade_count = next_index;
+        market.total_collateral = market
+            .total_collateral
+            .checked_add(collateral)
+            .ok_or(XigmaError::MathOverflow)?;
+        market.accrued_fees = market
+            .accrued_fees
+            .checked_add(fee)
+            .ok_or(XigmaError::MathOverflow)?;
+
+        let pos = &mut ctx.accounts.position;
+        pos.market = market.key();
+        pos.owner = ctx.accounts.trader.key();
+        pos.index = next_index;
+        pos.kind = PositionKind::Trader;
+        pos.from_mu = from_mu;
+        pos.from_sigma = from_sigma;
+        pos.to_mu = params.new_mu;
+        pos.to_sigma = params.new_sigma;
+        pos.k = k_pos;
         pos.collateral = collateral;
         pos.fee_paid = fee;
         pos.claimed = false;

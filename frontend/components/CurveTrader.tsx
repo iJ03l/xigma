@@ -21,7 +21,7 @@ import {
   probInRange,
   type MarketDTO,
 } from "../lib/amm";
-import { buildTradeTx, getConnection } from "../lib/tx";
+import { buildTradeSizedTx, getConnection } from "../lib/tx";
 import { useWallet } from "./WalletContext";
 
 if (typeof globalThis !== "undefined" && !globalThis.Buffer) {
@@ -56,7 +56,9 @@ export function CurveTrader({
   const [toMu, setToMu] = useState<number>(market.mu);
   const [toSigma, setToSigma] = useState<number>(market.sigma);
   const [direction, setDirection] = useState<DirectionMode>("higher");
-  const [stakeInput, setStakeInput] = useState<string>("");
+  const [stakeInput, setStakeInput] = useState<string>(() =>
+    market.maxPositionCollateral > 0 && market.maxPositionCollateral <= 30_000_000 ? "10" : "25"
+  );
   const [quote, setQuote] = useState<QuoteResponse["quote"] | null>(null);
   const [quoteErr, setQuoteErr] = useState<string | null>(null);
   const [txSig, setTxSig] = useState<string | null>(null);
@@ -303,19 +305,42 @@ export function CurveTrader({
     };
   }, [xMin, xMax, market.mu, market.sigma, market.k, toMu, toSigma, toSvgX, toSvgY]);
 
+  const parsedStakeUsd = parseFloat(stakeInput);
+  const desiredStakeMicro =
+    Number.isFinite(parsedStakeUsd) && parsedStakeUsd > 0
+      ? Math.round(parsedStakeUsd * 1_000_000)
+      : 0;
+
+  const hasMoved = quote ? quote.collateralMicro > 0 : false;
+  const unitTotalMicro = quote ? quote.totalInMicro : 0;
+  const alphaScale =
+    hasMoved && unitTotalMicro > 0 && desiredStakeMicro > 0
+      ? desiredStakeMicro / unitTotalMicro
+      : 0;
+
+  const stakeMicro = hasMoved ? desiredStakeMicro : 0;
+  const collateralMicro =
+    hasMoved && quote && unitTotalMicro > 0
+      ? Math.round(desiredStakeMicro * (quote.collateralMicro / unitTotalMicro))
+      : 0;
+  const feeMicro = Math.max(0, stakeMicro - collateralMicro);
+  const maxProfitMicro = hasMoved ? Math.round(curveStats.maxProfitMicro * alphaScale) : 0;
+  const maxPayoutMicro = stakeMicro + maxProfitMicro;
+  const multiplier = stakeMicro > 0 ? maxPayoutMicro / stakeMicro : 0;
+
   const handleSubmitTrade = async () => {
-    if (!address || !quote || quote.collateralMicro <= 0) return;
+    if (!address || !quote || quote.collateralMicro <= 0 || desiredStakeMicro <= 0) return;
     setSubmitting(true);
     setTxErr(null);
     setTxSig(null);
     try {
-      const tx = await buildTradeTx({
+      const tx = await buildTradeSizedTx({
         trader: new PublicKey(address),
         market,
         toMu,
         toSigma,
         xHint: quote.xHint,
-        maxCollateralMicro: quote.totalInMicro + 100,
+        stakeMicro: desiredStakeMicro,
       });
       const signed = await signTransaction(tx);
       const sig = await getConnection().sendRawTransaction(signed.serialize());
@@ -331,10 +356,6 @@ export function CurveTrader({
   const pRangeBefore = probInRange(market.mu, market.sigma, rangeLow, rangeHigh, scaleMode);
   const pRangeAfter = probInRange(toMu, toSigma, rangeLow, rangeHigh, scaleMode);
 
-  const stakeMicro = quote ? quote.totalInMicro : 0;
-  const maxProfitMicro = curveStats.maxProfitMicro;
-  const maxPayoutMicro = stakeMicro + maxProfitMicro;
-  const multiplier = stakeMicro > 0 ? maxPayoutMicro / stakeMicro : 0;
   const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (!market.lockSeconds && market.marketKind !== "5min") return;
@@ -349,12 +370,9 @@ export function CurveTrader({
     secondsLeft <= 0 ||
     (Boolean(market.lockSeconds) && secondsLeft <= (market.lockSeconds ?? 0));
 
-  const hasMoved = quote ? quote.collateralMicro > 0 : false;
   const maxBetMicro = market.maxPositionCollateral > 0 ? market.maxPositionCollateral : Infinity;
-  const exceedsCap = Boolean(
-    hasMoved &&
-      ((quote && quote.collateralMicro > maxBetMicro) || curveStats.maxLossMicro > maxBetMicro)
-  );
+  const exceedsCap = Boolean(hasMoved && collateralMicro > maxBetMicro);
+  const exceedsScaleCap = Boolean(hasMoved && alphaScale > 10);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -599,8 +617,7 @@ export function CurveTrader({
                   type="button"
                   onClick={() => {
                     setDirection(id);
-                    const amt = parseFloat(stakeInput) || (quote ? quote.collateralMicro / 1_000_000 : 25) || 25;
-                    setStakeInput(String(Math.round(amt)));
+                    const amt = parseFloat(stakeInput) || 25;
                     applyStakeAmount(amt, id);
                   }}
                   className={`flex items-center justify-center gap-1 py-2 rounded-lg transition-colors cursor-pointer ${
@@ -634,18 +651,17 @@ export function CurveTrader({
                   type="number"
                   min={1}
                   step="any"
-                  value={
-                    stakeInput !== ""
-                      ? stakeInput
-                      : quote && quote.collateralMicro > 0
-                        ? (quote.collateralMicro / 1_000_000).toFixed(2)
-                        : ""
-                  }
+                  value={stakeInput}
                   onChange={(e) => {
                     const raw = e.target.value;
                     setStakeInput(raw);
                     const parsed = parseFloat(raw);
-                    if (Number.isFinite(parsed) && parsed > 0) {
+                    if (
+                      Number.isFinite(parsed) &&
+                      parsed > 0 &&
+                      toMu === market.mu &&
+                      toSigma === market.sigma
+                    ) {
                       applyStakeAmount(parsed, direction);
                     }
                   }}
@@ -663,9 +679,15 @@ export function CurveTrader({
                     type="button"
                     onClick={() => {
                       setStakeInput(String(amt));
-                      applyStakeAmount(amt, direction);
+                      if (toMu === market.mu && toSigma === market.sigma) {
+                        applyStakeAmount(amt, direction);
+                      }
                     }}
-                    className="py-1.5 rounded-lg border border-slate-200 bg-white hover:border-teal-400 hover:bg-teal-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                    className={`py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      parsedStakeUsd === amt
+                        ? "border-teal-500 bg-teal-50 text-teal-800"
+                        : "border-slate-200 bg-white hover:border-teal-400 hover:bg-teal-50 text-slate-700"
+                    }`}
                   >
                     ${amt}
                   </button>
@@ -679,13 +701,13 @@ export function CurveTrader({
             <div className="flex justify-between">
               <span className="text-slate-600">You Stake (Max Risk)</span>
               <span className="font-mono font-semibold text-slate-900">
-                {hasMoved && quote ? `$${formatUsd(quote.totalInMicro)}` : "$0.00"}
+                ${formatUsd(desiredStakeMicro)}
               </span>
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-slate-500">Includes Trading Fee</span>
               <span className="font-mono text-slate-600">
-                {hasMoved && quote ? `$${formatUsd(quote.feeMicro)}` : "$0.00"}
+                {hasMoved && quote ? `$${formatUsd(feeMicro)}` : "$0.00"}
               </span>
             </div>
             <div className="flex justify-between border-t border-slate-200 pt-2.5">
@@ -745,7 +767,14 @@ export function CurveTrader({
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
               Your stake exceeds this market&apos;s{" "}
               <strong className="font-mono">${formatUsd(market.maxPositionCollateral)}</strong> max bet per
-              trade. Lower your stake or narrow your curve move.
+              trade. Lower your stake to place this trade.
+            </div>
+          )}
+          {!exceedsCap && exceedsScaleCap && (
+            <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+              Your curve is too close to the current market price for a{" "}
+              <strong className="font-mono">${formatUsd(desiredStakeMicro)}</strong> stake. Drag your
+              target slightly further or tighten your spread.
             </div>
           )}
           {quoteErr && (
@@ -762,7 +791,7 @@ export function CurveTrader({
             <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 space-y-2 break-words">
               <div>
                 {txErr.includes("0x177b") || txErr.includes("PositionCapExceeded")
-                  ? `This trade exceeds the market's $${formatUsd(market.maxPositionCollateral)} max bet per trade. Lower your stake or make a smaller curve move.`
+                  ? `This trade exceeds the market's $${formatUsd(market.maxPositionCollateral)} max bet per trade. Lower your stake or move your curve further from the market.`
                   : txErr.includes("pay transaction fees") ||
                       txErr.includes("prior credit") ||
                       txErr.includes("insufficient")
@@ -806,7 +835,10 @@ export function CurveTrader({
         </div>
 
         <button
-          disabled={Boolean(address) && (!hasMoved || submitting || isLocked || exceedsCap)}
+          disabled={
+            Boolean(address) &&
+            (!hasMoved || desiredStakeMicro <= 0 || submitting || isLocked || exceedsCap || exceedsScaleCap)
+          }
           onClick={() => {
             if (!address) {
               openModal();
@@ -823,12 +855,16 @@ export function CurveTrader({
                 ? "Auto-Settling..."
                 : `Locked for Settlement (${secondsLeft}s)`
               : !hasMoved
-                ? "Pick an Amount or Drag Curve"
-                : exceedsCap
-                  ? `Exceeds $${formatUsd(market.maxPositionCollateral)} Max Bet`
-                  : submitting
-                    ? "Confirming Trade..."
-                    : `Place Trade · $${formatUsd(stakeMicro)}`}
+                ? "Drag Curve or Pick a Direction"
+                : desiredStakeMicro <= 0
+                  ? "Enter Stake Amount"
+                  : exceedsCap
+                    ? `Exceeds $${formatUsd(market.maxPositionCollateral)} Max Bet`
+                    : exceedsScaleCap
+                      ? "Move Target Further for This Stake"
+                      : submitting
+                        ? "Confirming Trade..."
+                        : `Place Trade · $${formatUsd(stakeMicro)}`}
         </button>
       </div>
     </div>

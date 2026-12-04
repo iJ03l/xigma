@@ -118,6 +118,58 @@ export async function buildTradeTx(params: {
     .add(ix);
 }
 
+export async function buildTradeSizedTx(params: {
+  trader: PublicKey;
+  market: MarketDTO;
+  toMu: number;
+  toSigma: number;
+  xHint: number;
+  stakeMicro: number;
+}): Promise<Transaction> {
+  const connection = getConnection();
+  const programId = getProgramId();
+  const marketPk = new PublicKey(params.market.pubkey);
+  const vaultPk = new PublicKey(params.market.vault);
+  const mintPk = new PublicKey(params.market.usdcMint);
+  const traderUsdc = deriveAta(params.trader, mintPk);
+
+  const nextIdxBuf = new Uint8Array(8);
+  writeU64LE(nextIdxBuf, 0, BigInt(params.market.tradeCount + 1));
+  const [positionPk] = PublicKey.findProgramAddressSync(
+    [Buffer.from("position"), marketPk.toBuffer(), nextIdxBuf],
+    programId
+  );
+
+  const disc = await anchorDiscriminator("trade_sized");
+  const data = new Uint8Array(8 + 16 + 16 + 16 + 8 + 16 + 16);
+  data.set(disc, 0);
+  writeI128LE(data, 8, floatToI80F48(params.toMu));
+  writeI128LE(data, 24, floatToI80F48(params.toSigma));
+  writeI128LE(data, 40, floatToI80F48(params.xHint));
+  writeU64LE(data, 56, BigInt(Math.round(params.stakeMicro)));
+  writeI128LE(data, 64, floatToI80F48(params.market.mu));
+  writeI128LE(data, 80, floatToI80F48(params.market.sigma));
+
+  const ix = new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.trader, isSigner: true, isWritable: true },
+      { pubkey: marketPk, isSigner: false, isWritable: true },
+      { pubkey: vaultPk, isSigner: false, isWritable: true },
+      { pubkey: traderUsdc, isSigner: false, isWritable: true },
+      { pubkey: positionPk, isSigner: false, isWritable: true },
+      { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(data),
+  });
+
+  const { blockhash } = await connection.getLatestBlockhash("confirmed");
+  return new Transaction({ recentBlockhash: blockhash, feePayer: params.trader })
+    .add(ComputeBudgetProgram.setComputeUnitLimit({ units: 700_000 }))
+    .add(ix);
+}
+
 export async function buildClaimTx(params: {
   owner: PublicKey;
   market: MarketDTO;
