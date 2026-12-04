@@ -9,6 +9,7 @@ import { useWallet } from "../../../components/WalletContext";
 import {
   DEMO_PREVIEW_MARKETS,
   enrichMarket,
+  formatMarketTitle,
   formatOutcome,
   formatUsd,
   type MarketDTO,
@@ -207,7 +208,7 @@ export default function MarketDetailPage() {
             ← All Markets
           </Link>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
-            {market.label ?? `Market #${market.marketId}`}
+            {formatMarketTitle(market)}
           </h1>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
             <span>

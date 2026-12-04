@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowRight, CheckCircle2, Layers, Wallet } from "lucide-react";
 import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "../../components/WalletContext";
-import { enrichMarket, evalCurve, formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
+import { enrichMarket, evalCurve, formatMarketTitle, formatOutcome, formatUsd, type MarketDTO, type PositionDTO } from "../../lib/amm";
 import { buildClaimTx, getConnection } from "../../lib/tx";
 
 export default function PositionsPage() {
@@ -131,7 +131,7 @@ export default function PositionsPage() {
               href={`/market/${p.market}`}
               className="text-sm font-semibold text-slate-900 hover:text-teal-700 truncate"
             >
-              {market?.label ?? `Market #${market?.marketId ?? ""}`}
+              {market ? formatMarketTitle(market) : "Market"}
             </Link>
             <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${statusStyle}`}>
               {statusLabel}

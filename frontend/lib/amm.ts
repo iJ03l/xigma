@@ -297,6 +297,26 @@ export function enrichMarket(m: MarketDTO): MarketDTO {
   };
 }
 
+export function formatMarketTitle(m: Pick<MarketDTO, "label" | "marketId" | "marketKind" | "assetSymbol" | "expiry">): string {
+  if (m.marketKind === "5min" && m.expiry > 0) {
+    const assetName =
+      m.assetSymbol === "BTC"
+        ? "Bitcoin"
+        : m.assetSymbol === "SOL"
+          ? "Solana"
+          : m.assetSymbol === "ETH"
+            ? "Ethereum"
+            : m.assetSymbol || "Crypto";
+    const startDate = new Date((m.expiry - 300) * 1000);
+    const endDate = new Date(m.expiry * 1000);
+    const datePart = startDate.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const startTime = startDate.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const endTime = endDate.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return `${assetName} Up or Down - ${datePart}, ${startTime} - ${endTime}`;
+  }
+  return m.label ?? `Market #${m.marketId}`;
+}
+
 const NOW_SEC = Math.floor(Date.now() / 1000);
 
 export const DEMO_PREVIEW_MARKETS: MarketDTO[] = [

@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 
 	"filippo.io/edwards25519"
 )
@@ -902,50 +903,84 @@ func (c *Client) GetMultipleAccounts(ctx context.Context, pubkeys []string) ([]s
 	if len(pubkeys) == 0 {
 		return nil, nil
 	}
-	const batchSize = 100
-	out := make([]struct {
-		Pubkey string
-		Data   []byte
-	}, 0, len(pubkeys))
+	const batchSize = 5
+	type chunkRes struct {
+		items []struct {
+			Pubkey string
+			Data   []byte
+		}
+		err error
+	}
+	numChunks := (len(pubkeys) + batchSize - 1) / batchSize
+	results := make([]chunkRes, numChunks)
 
-	for start := 0; start < len(pubkeys); start += batchSize {
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for ci := 0; ci < numChunks; ci++ {
+		start := ci * batchSize
 		end := start + batchSize
 		if end > len(pubkeys) {
 			end = len(pubkeys)
 		}
 		chunk := pubkeys[start:end]
-		params := []any{
-			chunk,
-			map[string]any{
-				"encoding":   "base64",
-				"commitment": "confirmed",
-			},
-		}
-		res, err := c.call(ctx, "getMultipleAccounts", params)
-		if err != nil {
-			return nil, err
-		}
-		var parsed struct {
-			Value []*struct {
-				Data []string `json:"data"`
-			} `json:"value"`
-		}
-		if err := json.Unmarshal(res, &parsed); err != nil {
-			return nil, err
-		}
-		for i, acc := range parsed.Value {
-			if acc == nil || len(acc.Data) == 0 || i >= len(chunk) {
-				continue
+		wg.Add(1)
+		go func(idx int, keys []string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			params := []any{
+				keys,
+				map[string]any{
+					"encoding":   "base64",
+					"commitment": "confirmed",
+				},
 			}
-			b, err := base64.StdEncoding.DecodeString(acc.Data[0])
+			res, err := c.call(ctx, "getMultipleAccounts", params)
 			if err != nil {
-				continue
+				results[idx].err = err
+				return
 			}
-			out = append(out, struct {
+			var parsed struct {
+				Value []*struct {
+					Data []string `json:"data"`
+				} `json:"value"`
+			}
+			if err := json.Unmarshal(res, &parsed); err != nil {
+				results[idx].err = err
+				return
+			}
+			items := make([]struct {
 				Pubkey string
 				Data   []byte
-			}{Pubkey: chunk[i], Data: b})
+			}, 0, len(parsed.Value))
+			for i, acc := range parsed.Value {
+				if acc == nil || len(acc.Data) == 0 || i >= len(keys) {
+					continue
+				}
+				b, err := base64.StdEncoding.DecodeString(acc.Data[0])
+				if err != nil {
+					continue
+				}
+				items = append(items, struct {
+					Pubkey string
+					Data   []byte
+				}{Pubkey: keys[i], Data: b})
+			}
+			results[idx].items = items
+		}(ci, chunk)
+	}
+	wg.Wait()
+
+	out := make([]struct {
+		Pubkey string
+		Data   []byte
+	}, 0, len(pubkeys))
+	for _, r := range results {
+		if r.err != nil {
+			return nil, r.err
 		}
+		out = append(out, r.items...)
 	}
 	return out, nil
 }

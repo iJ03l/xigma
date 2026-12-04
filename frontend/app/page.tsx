@@ -16,6 +16,7 @@ import {
 import {
   DEMO_PREVIEW_MARKETS,
   enrichMarket,
+  formatMarketTitle,
   formatOutcome,
   formatUsd,
   type MarketDTO,
@@ -156,7 +157,7 @@ export default function HomePage() {
                 </div>
 
                 <h3 className="text-lg font-bold text-slate-900 group-hover:text-teal-700 transition-colors">
-                  {m.label ?? `Market #${m.marketId}`}
+                  {formatMarketTitle(m)}
                 </h3>
 
                 <div className="grid grid-cols-2 gap-3 mt-5 pt-4 border-t border-slate-100 text-xs">
