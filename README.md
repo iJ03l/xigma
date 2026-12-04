@@ -61,6 +61,25 @@ On traditional prediction markets, expressing a view on a continuous outcome (li
 
 ---
 
+## On-Chain Program Reference (`programs/xigma`)
+
+### Instructions
+- [`init_market`](programs/xigma/src/lib.rs) — Creates Market & Vault PDAs, initializes $(\mu_0, \sigma_0, k_0, b_0, \gamma)$, and escrows LP backing.
+- [`trade_sized`](programs/xigma/src/lib.rs) — Fixed-stake curve trade: accepts `(new_mu, new_sigma, stake_micro)` so stake, target level, and spread are 100% independent; scales `pos.k` proportionally.
+- [`trade`](programs/xigma/src/lib.rs) — Full-pool unit curve trade with 64–96 pt max-loss certificate & fee.
+- [`claim`](programs/xigma/src/lib.rs) — Settles trader payout $\lfloor C + g(X) - f(X) \rfloor \ge 0$ after resolution.
+- [`withdraw_released`](programs/xigma/src/lib.rs) — Allows LPs to withdraw time-decayed released cash while enforcing vault solvency (`vault >= total_collateral`).
+- [`resolve`](programs/xigma/src/lib.rs) / [`admin_resolve`](programs/xigma/src/lib.rs) — Settles on Pyth `PriceUpdateV2` (`VerificationLevel::Full`) or devnet oracle relay.
+- [`lp_claim_residual`](programs/xigma/src/lib.rs) — Sweeps remaining LP residual + accrued fees once all trader positions are claimed.
+
+### State & Math
+- [`Market`](programs/xigma/src/state.rs) — Pool state (`mu`, `sigma`, `k`, `b`, `gamma`, `fee_rate`, `scale_mode`, `total_collateral`, `released_cash`).
+- [`Position`](programs/xigma/src/state.rs) — Per-trade belief transition (`from_mu`, `from_sigma`, `to_mu`, `to_sigma`, `k`, `collateral`, `fee_paid`, `claimed`).
+- [`math.rs`](programs/xigma/src/math.rs) — `I80F48` fixed-point `exp`, `ln`, `sqrt`, pm-AMM time-decay accrual, and 64–96 pt max-loss certificate verifier.
+- [`errors.rs`](programs/xigma/src/errors.rs) — Custom Anchor error codes (`TradingClosed`, `PositionCapExceeded`, `VaultInsolvent`, `SigmaBelowMin`, etc.).
+
+---
+
 ## Solana Devnet Deployment & Measured Performance
 
 - **Program ID:** [`EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H`](https://explorer.solana.com/address/EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H?cluster=devnet)
