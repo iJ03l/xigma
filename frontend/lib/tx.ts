@@ -25,10 +25,11 @@ export function getProgramId(): PublicKey {
 }
 
 export function getConnection(): Connection {
-  return new Connection(
-    process.env.NEXT_PUBLIC_SOLANA_RPC ?? "https://api.devnet.solana.com",
-    "confirmed"
-  );
+  const endpoint =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/api/rpc`
+      : (process.env.NEXT_PUBLIC_SOLANA_RPC ?? "https://api.devnet.solana.com");
+  return new Connection(endpoint, "confirmed");
 }
 
 export async function anchorDiscriminator(name: string): Promise<Uint8Array> {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -127,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/compare/fit", s.handleCompareFit)
 	mux.HandleFunc("GET /api/pyth/latest", s.handlePythLatest)
 	mux.HandleFunc("POST /api/faucet", s.handleFaucet)
+	mux.HandleFunc("POST /api/rpc", s.handleRPCProxy)
 	mux.HandleFunc("GET /api/feedback", s.handleListFeedback)
 	mux.HandleFunc("POST /api/feedback", s.handleCreateFeedback)
 
@@ -718,4 +720,28 @@ func (s *Server) handleCreateFeedback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "item": item})
+}
+
+func (s *Server) handleRPCProxy(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "failed to read request body")
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.cfg.SolanaRPCURL, bytes.NewReader(body))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to build RPC request")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.http.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "upstream RPC failed")
+		return
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
 }
