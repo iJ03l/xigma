@@ -61,18 +61,14 @@ export default function MarketDetailPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const fallback =
-      DEMO_PREVIEW_MARKETS.find((m) => m.pubkey === params.id) ?? {
-        ...DEMO_PREVIEW_MARKETS[0],
-        pubkey: params.id,
-      };
-    fetch("/api/markets")
+    const demoFallback = DEMO_PREVIEW_MARKETS.find((m) => m.pubkey === params.id) ?? null;
+    fetch("/api/markets?includeSettled=1")
       .then((r) => r.json())
       .then((d: { markets?: MarketDTO[] }) => {
         const found = d.markets?.find((m) => m.pubkey === params.id);
-        setMarket(found ? enrichMarket(found) : fallback);
+        setMarket(found ? enrichMarket(found) : demoFallback);
       })
-      .catch(() => setMarket(fallback));
+      .catch(() => setMarket(demoFallback));
 
     fetch(`/api/markets/${params.id}/trades`)
       .then((r) => r.json())

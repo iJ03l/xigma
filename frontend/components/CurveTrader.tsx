@@ -256,11 +256,9 @@ export function CurveTrader({
         const nextMu = Math.max(xMin + market.sigma, Math.min(xMax - market.sigma, xVal));
         setToMu(nextMu);
         setDirection(nextMu >= market.mu ? "higher" : "lower");
-        setStakeInput("");
       } else {
         const nextSigma = Math.max(sigmaMin, Math.min(sigmaMax, Math.abs(xVal - toMu)));
         setToSigma(nextSigma);
-        setStakeInput("");
       }
     },
     [fromSvgX, xMin, xMax, market.mu, market.sigma, sigmaMin, sigmaMax, toMu]
