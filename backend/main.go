@@ -54,7 +54,7 @@ type d1MarketStore struct {
 func (d *d1MarketStore) List(ctx context.Context) ([]api.MarketMeta, error) {
 	rows, err := d.db.QueryContext(
 		ctx,
-		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, asset_symbol, lock_seconds, expiry_unix, resolved_value, resolve_tx FROM polymarket_markets ORDER BY CASE WHEN market_kind = 'polymarket' THEN 0 ELSE 1 END, market_id DESC LIMIT 300`,
+		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, asset_symbol, lock_seconds, expiry_unix, resolved_value, resolve_tx FROM polymarket_markets ORDER BY CASE WHEN market_kind = 'polymarket' THEN 0 ELSE 1 END, market_id DESC LIMIT 60`,
 	)
 	if err != nil {
 		return nil, err
