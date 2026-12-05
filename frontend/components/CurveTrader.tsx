@@ -21,7 +21,12 @@ import {
   probInRange,
   type MarketDTO,
 } from "../lib/amm";
-import { buildTradeSizedTx, getConnection } from "../lib/tx";
+import {
+  buildTradeSizedTx,
+  getConnection,
+  invalidateBlockhashCache,
+  prefetchBlockhash,
+} from "../lib/tx";
 import { useWallet } from "./WalletContext";
 
 if (typeof globalThis !== "undefined" && !globalThis.Buffer) {
@@ -66,6 +71,12 @@ export function CurveTrader({
   const [submitting, setSubmitting] = useState(false);
   const [toppingUp, setToppingUp] = useState(false);
   const [topUpMsg, setTopUpMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    prefetchBlockhash();
+    const id = setInterval(prefetchBlockhash, 25_000);
+    return () => clearInterval(id);
+  }, []);
 
   const handleTopUp = async () => {
     if (!address) return;
@@ -354,6 +365,7 @@ export function CurveTrader({
       setTxSig(sig);
       onTradeSuccess?.();
     } catch (e) {
+      invalidateBlockhashCache();
       setTxErr(e instanceof Error ? e.message : "Trade transaction failed");
     } finally {
       setSubmitting(false);

@@ -53,8 +53,15 @@ export function WalletModal() {
               <Wallet className="w-4.5 h-4.5 text-teal-700" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Connect Wallet</h2>
-              <p className="text-xs text-slate-500">Choose a Solana wallet to trade</p>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900">Connect Wallet</h2>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                  Solana Devnet
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Switch Phantom/Solflare to <strong>Devnet</strong> in wallet settings, or use the 1-click Burner below.
+              </p>
             </div>
           </div>
           <button

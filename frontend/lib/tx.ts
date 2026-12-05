@@ -32,6 +32,37 @@ export function getConnection(): Connection {
   return new Connection(endpoint, "confirmed");
 }
 
+let cachedBlockhash: { value: string; fetchedAt: number } | null = null;
+let inflightBlockhash: Promise<string> | null = null;
+
+export async function getCachedBlockhash(forceRefresh = false): Promise<string> {
+  const now = Date.now();
+  if (!forceRefresh && cachedBlockhash && now - cachedBlockhash.fetchedAt < 25_000) {
+    return cachedBlockhash.value;
+  }
+  if (!forceRefresh && inflightBlockhash) {
+    return inflightBlockhash;
+  }
+  inflightBlockhash = getConnection()
+    .getLatestBlockhash("confirmed")
+    .then(({ blockhash }) => {
+      cachedBlockhash = { value: blockhash, fetchedAt: Date.now() };
+      return blockhash;
+    })
+    .finally(() => {
+      inflightBlockhash = null;
+    });
+  return inflightBlockhash;
+}
+
+export function prefetchBlockhash(): void {
+  void getCachedBlockhash(false).catch(() => {});
+}
+
+export function invalidateBlockhashCache(): void {
+  cachedBlockhash = null;
+}
+
 export async function anchorDiscriminator(name: string): Promise<Uint8Array> {
   const data = new TextEncoder().encode(`global:${name}`);
   const hash = await crypto.subtle.digest("SHA-256", data);
@@ -164,7 +195,7 @@ export async function buildTradeSizedTx(params: {
     data: Buffer.from(data),
   });
 
-  const { blockhash } = await connection.getLatestBlockhash("confirmed");
+  const blockhash = await getCachedBlockhash();
   return new Transaction({ recentBlockhash: blockhash, feePayer: params.trader })
     .add(ComputeBudgetProgram.setComputeUnitLimit({ units: 700_000 }))
     .add(ix);
