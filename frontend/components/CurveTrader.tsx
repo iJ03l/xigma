@@ -107,9 +107,12 @@ export function CurveTrader({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef<"mu" | "sigma" | null>(null);
 
+  const displayK = market.k > 0 ? market.k : market.k0;
+  const displayB = market.b > 0 ? market.b : market.b0;
+
   const sigmaMin = useMemo(
-    () => Math.max(computeSigmaMin(market.k, market.b), market.sigma / 3),
-    [market.k, market.b, market.sigma]
+    () => Math.max(computeSigmaMin(displayK, displayB), market.sigma / 3),
+    [displayK, displayB, market.sigma]
   );
   const sigmaMax = useMemo(() => market.sigma * 2.5, [market.sigma]);
 
@@ -127,10 +130,10 @@ export function CurveTrader({
   const plotH = height - padT - padB;
 
   const maxPeak = useMemo(() => {
-    const pOld = computePeak(market.k, market.sigma);
-    const pNew = computePeak(market.k, toSigma);
-    return Math.max(pOld, pNew) * 1.18;
-  }, [market.k, market.sigma, toSigma]);
+    const pOld = computePeak(displayK, market.sigma);
+    const pNew = computePeak(displayK, toSigma);
+    return Math.max(pOld, pNew) * 1.18 || 1;
+  }, [displayK, market.sigma, toSigma]);
 
   const toSvgX = useCallback(
     (x: number) => padL + ((x - xMin) / (xMax - xMin)) * plotW,
@@ -213,6 +216,11 @@ export function CurveTrader({
 
   // Fetch exact Newton x_hint + certificate quote from Go Worker
   useEffect(() => {
+    if (market.status === "resolved" || market.k <= 0) {
+      setQuote(null);
+      setQuoteErr(null);
+      return;
+    }
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
@@ -274,8 +282,8 @@ export function CurveTrader({
 
     for (let i = 0; i <= N; i++) {
       const x = xMin + i * dx;
-      const f = evalCurve(x, market.mu, market.sigma, market.k);
-      const g = evalCurve(x, toMu, toSigma, market.k);
+      const f = evalCurve(x, market.mu, market.sigma, displayK);
+      const g = evalCurve(x, toMu, toSigma, displayK);
       const sx = toSvgX(x).toFixed(1);
       const syF = toSvgY(f).toFixed(1);
       const syG = toSvgY(g).toFixed(1);
@@ -290,8 +298,8 @@ export function CurveTrader({
     const basePts: string[] = [];
     for (let i = N; i >= 0; i--) {
       const x = xMin + i * dx;
-      const f = evalCurve(x, market.mu, market.sigma, market.k);
-      const g = evalCurve(x, toMu, toSigma, market.k);
+      const f = evalCurve(x, market.mu, market.sigma, displayK);
+      const g = evalCurve(x, toMu, toSigma, displayK);
       basePts.push(`${toSvgX(x).toFixed(1)},${toSvgY(Math.min(f, g)).toFixed(1)}`);
     }
 
@@ -301,7 +309,7 @@ export function CurveTrader({
       gainArea: `M${gainPts.join(" L")} L${basePts.join(" L")} Z`,
       lossArea: `M${lossPts.join(" L")} L${basePts.join(" L")} Z`,
     };
-  }, [xMin, xMax, market.mu, market.sigma, market.k, toMu, toSigma, toSvgX, toSvgY]);
+  }, [xMin, xMax, market.mu, market.sigma, displayK, toMu, toSigma, toSvgX, toSvgY]);
 
   const parsedStakeUsd = parseFloat(stakeInput);
   const desiredStakeMicro =
@@ -342,6 +350,7 @@ export function CurveTrader({
       });
       const signed = await signTransaction(tx);
       const sig = await getConnection().sendRawTransaction(signed.serialize());
+      void fetch(`/api/markets/${market.pubkey}/sync`, { method: "POST" }).catch(() => {});
       setTxSig(sig);
       onTradeSuccess?.();
     } catch (e) {
@@ -448,7 +457,7 @@ export function CurveTrader({
           {/* Draggable Mean Handle */}
           <circle
             cx={toSvgX(toMu)}
-            cy={toSvgY(evalCurve(toMu, toMu, toSigma, market.k))}
+            cy={toSvgY(evalCurve(toMu, toMu, toSigma, displayK))}
             r={18}
             fill="rgba(13, 148, 136, 0.14)"
             className="cursor-ew-resize"
@@ -458,7 +467,7 @@ export function CurveTrader({
           />
           <circle
             cx={toSvgX(toMu)}
-            cy={toSvgY(evalCurve(toMu, toMu, toSigma, market.k))}
+            cy={toSvgY(evalCurve(toMu, toMu, toSigma, displayK))}
             r={9}
             fill="#0d9488"
             stroke="#ffffff"
@@ -469,7 +478,7 @@ export function CurveTrader({
           {/* Draggable Sigma Handle */}
           <circle
             cx={toSvgX(toMu + toSigma)}
-            cy={toSvgY(evalCurve(toMu + toSigma, toMu, toSigma, market.k))}
+            cy={toSvgY(evalCurve(toMu + toSigma, toMu, toSigma, displayK))}
             r={16}
             fill="rgba(20, 184, 166, 0.14)"
             className="cursor-ew-resize"
@@ -479,7 +488,7 @@ export function CurveTrader({
           />
           <circle
             cx={toSvgX(toMu + toSigma)}
-            cy={toSvgY(evalCurve(toMu + toSigma, toMu, toSigma, market.k))}
+            cy={toSvgY(evalCurve(toMu + toSigma, toMu, toSigma, displayK))}
             r={8}
             fill="#14b8a6"
             stroke="#ffffff"
@@ -506,7 +515,6 @@ export function CurveTrader({
                 const v = parseFloat(e.target.value);
                 setToMu(v);
                 setDirection(v >= market.mu ? "higher" : "lower");
-                setStakeInput("");
               }}
               className="w-full h-2 accent-teal-600 cursor-pointer"
             />
@@ -526,7 +534,6 @@ export function CurveTrader({
               value={toSigma}
               onChange={(e) => {
                 setToSigma(parseFloat(e.target.value));
-                setStakeInput("");
               }}
               className="w-full h-2 accent-teal-600 cursor-pointer"
             />

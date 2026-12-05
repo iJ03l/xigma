@@ -43,6 +43,7 @@ type MarketStore interface {
 	Get(ctx context.Context, pubkey string) (*MarketMeta, error)
 	Upsert(ctx context.Context, meta MarketMeta) error
 	MarkResolved(ctx context.Context, pubkey string, val float64, txSig string) error
+	UpdateTradeCount(ctx context.Context, pubkey string, tradeCount uint64) error
 }
 
 type Config struct {
@@ -121,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/markets", s.handleListMarkets)
 	mux.HandleFunc("GET /api/markets/{market}", s.handleGetMarket)
+	mux.HandleFunc("POST /api/markets/{market}/sync", s.handleSyncMarket)
 	mux.HandleFunc("GET /api/markets/{market}/trades", s.handleMarketTrades)
 	mux.HandleFunc("GET /api/markets/{market}/polymarket", s.handleMarketPolymarket)
 	mux.HandleFunc("POST /api/markets/{market}/resolve-polymarket", s.handleResolvePolymarket)
@@ -272,6 +274,9 @@ func (s *Server) fetchEnrichedMarkets(ctx context.Context, includeSettled bool) 
 			continue
 		}
 		decoded = append(decoded, m)
+		if m.TradeCount > 0 && s.markets != nil {
+			_ = s.markets.UpdateTradeCount(ctx, m.Pubkey, m.TradeCount)
+		}
 		if m.Status == "resolved" {
 			newlyResolved = append(newlyResolved, m)
 		}
@@ -373,6 +378,28 @@ func (s *Server) handleGetMarket(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=3, stale-while-revalidate=10")
 	writeJSON(w, http.StatusOK, map[string]any{"market": em})
+}
+
+func (s *Server) handleSyncMarket(w http.ResponseWriter, r *http.Request) {
+	marketPkStr := r.PathValue("market")
+	if marketPkStr == "" {
+		writeError(w, http.StatusBadRequest, "missing market pubkey")
+		return
+	}
+	s.cacheMu.Lock()
+	s.marketsCache = map[bool]cachedMarkets{}
+	delete(s.resolvedMarkets, marketPkStr)
+	s.cacheMu.Unlock()
+
+	accs, err := s.sol.GetMultipleAccounts(r.Context(), []string{marketPkStr})
+	if err == nil && len(accs) > 0 {
+		if m, decErr := solana.DecodeMarketAccount(accs[0].Pubkey, accs[0].Data); decErr == nil {
+			if m.TradeCount > 0 && s.markets != nil {
+				_ = s.markets.UpdateTradeCount(r.Context(), m.Pubkey, m.TradeCount)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleMarketPolymarket(w http.ResponseWriter, r *http.Request) {

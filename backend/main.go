@@ -54,7 +54,7 @@ type d1MarketStore struct {
 func (d *d1MarketStore) List(ctx context.Context) ([]api.MarketMeta, error) {
 	rows, err := d.db.QueryContext(
 		ctx,
-		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, asset_symbol, lock_seconds, expiry_unix, resolved_value, resolve_tx FROM polymarket_markets ORDER BY CASE WHEN market_kind = 'polymarket' THEN 0 ELSE 1 END, market_id DESC LIMIT 60`,
+		`SELECT market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, asset_symbol, lock_seconds, expiry_unix, resolved_value, resolve_tx FROM polymarket_markets WHERE market_kind = 'polymarket' OR trade_count > 0 OR resolve_tx IS NULL OR resolve_tx = '' ORDER BY CASE WHEN market_kind = 'polymarket' THEN 0 ELSE 1 END, market_id DESC LIMIT 60`,
 	)
 	if err != nil {
 		return nil, err
@@ -128,6 +128,15 @@ func (d *d1MarketStore) MarkResolved(ctx context.Context, pubkey string, val flo
 		ctx,
 		`UPDATE polymarket_markets SET resolved_value = ?, resolve_tx = ? WHERE market_pubkey = ?`,
 		val, txSig, pubkey,
+	)
+	return err
+}
+
+func (d *d1MarketStore) UpdateTradeCount(ctx context.Context, pubkey string, tradeCount uint64) error {
+	_, err := d.db.ExecContext(
+		ctx,
+		`UPDATE polymarket_markets SET trade_count = ? WHERE market_pubkey = ? AND trade_count < ?`,
+		tradeCount, pubkey, tradeCount,
 	)
 	return err
 }
