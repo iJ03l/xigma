@@ -5,8 +5,12 @@
 Xigma is a continuous Gaussian distribution prediction market AMM on **Solana devnet** (mock USDC only, unaudited hackathon demo). Instead of splitting conviction across fragmented binary `Yes / No` strike ladders, traders drag a continuous probability curve $(\mu, \sigma)$ and choose any fixed USDC stake in a single atomic Solana transaction.
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-xigma--web-0d9488?style=flat-square)](https://xigma-web.idahorjoel.workers.dev)
+[![Demo Video](https://img.shields.io/badge/Demo_Video-YouTube-FF0000?style=flat-square)](https://youtu.be/P-tDZkYLE4A)
 [![Solana Devnet](https://img.shields.io/badge/Solana-Devnet-9945FF?style=flat-square)](https://explorer.solana.com/address/EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H?cluster=devnet)
 [![Anchor](https://img.shields.io/badge/Anchor-0.31.1-blue?style=flat-square)](programs/xigma/src/lib.rs)
+
+> **Demo Video:** [Watch the walkthrough on YouTube](https://youtu.be/P-tDZkYLE4A)  
+> **Built during the hackathon:** Built from scratch for the Solana Foundation *Perps & Prediction Markets* hackathon (first commit **Dec 1, 2026**).
 
 ---
 
@@ -139,7 +143,18 @@ cd frontend && npm install && npm run dev
 - **Paradigm**, *Distribution Markets* (Dave White, Dec 2024) and *pm-AMM* (Moallemi & Robinson, Nov 2024).
 - **Predict / `sparkfun-labs/pm-amm`** (MIT, © 2026 MattDgn) — fixed-point & lazy time-accrual pattern reference.
 - **aniemerg/distribution-markets** (MIT) — formula & Newton approach reference (Xigma explicitly pins signed payout orientation $g(X) - f(X)$).
+- **Ecosystem Prior Art (Dekant, Isometric, Deadeye, Infi Markets, Trepa, PrismaFi):** Xigma builds on the broader wave of continuous/range prediction designs, with three specific differences:
+  1. **pm-AMM uniform-loss liquidity schedule** ($k_t = k_0 ((T-t)/T)^{5/4}$) enforced lazily on-chain on Solana, cutting simulated LP adverse selection from `-64.14%` static to `-8.49%` dynamic.
+  2. **Fixed-stake independent curve trading (`trade_sized`)** — traders choose any dollar stake independently of their target level $(\mu)$ and spread $(\sigma)$, with an on-chain 64–96 point max-loss certificate ($M h^2 / 8$ curvature slack + tail bound).
+  3. **Live Pyth + Polymarket-linked oracle relay & 5-minute rolling rounds** — continuous belief curves seeded directly from Polymarket event ladders and automated 5-minute BTC/SOL spot rounds with a 300-second on-chain anti-snipe lock.
 - **Polymarket Gamma API** — live event probabilities used for market seeding and reference comparison.
+
+## What's Next & Early Devnet Testers
+
+- **Early Devnet Testers:** Currently live on Solana devnet with early devnet testers placing 5-minute BTC/SOL and Polymarket-linked curve trades, using the 1-click Devnet Burner and submitting UX feedback via the in-app `/feedback` D1 flow.
+- **Post-Hackathon Roadmap:**
+  - Third-party smart contract security audit before handling real funds.
+  - **Mainnet launch with real USDC**, permissionless LP deposits (`withdraw_released` + `lp_claim_residual`), and Pyth pull-oracle settlement across crypto, macro, and sports markets.
 
 ## Known Limits
 
