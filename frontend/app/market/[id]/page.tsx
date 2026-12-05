@@ -62,11 +62,10 @@ export default function MarketDetailPage() {
 
   useEffect(() => {
     const demoFallback = DEMO_PREVIEW_MARKETS.find((m) => m.pubkey === params.id) ?? null;
-    fetch("/api/markets?includeSettled=1")
-      .then((r) => r.json())
-      .then((d: { markets?: MarketDTO[] }) => {
-        const found = d.markets?.find((m) => m.pubkey === params.id);
-        setMarket(found ? enrichMarket(found) : demoFallback);
+    fetch(`/api/markets/${params.id}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Market fetch failed"))))
+      .then((d: { market?: MarketDTO }) => {
+        setMarket(d.market ? enrichMarket(d.market) : demoFallback);
       })
       .catch(() => setMarket(demoFallback));
 

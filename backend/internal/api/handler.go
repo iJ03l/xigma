@@ -77,14 +77,15 @@ type cachedMarkets struct {
 }
 
 type Server struct {
-	cfg          Config
-	sol          *solana.Client
-	http         *http.Client
-	feedback     FeedbackStore
-	markets      MarketStore
-	cacheMu      sync.RWMutex
-	marketsCache map[bool]cachedMarkets
-	pdaCache     map[string]string
+	cfg             Config
+	sol             *solana.Client
+	http            *http.Client
+	feedback        FeedbackStore
+	markets         MarketStore
+	cacheMu         sync.RWMutex
+	marketsCache    map[bool]cachedMarkets
+	resolvedMarkets map[string]*solana.MarketAccount
+	pdaCache        map[string]string
 }
 
 func NewServer(cfg Config, feedback FeedbackStore) *Server {
@@ -104,13 +105,14 @@ func NewServer(cfg Config, feedback FeedbackStore) *Server {
 	solClient := solana.NewClient(cfg.SolanaRPCURL)
 	solClient.HTTPClient = hc
 	return &Server{
-		cfg:          cfg,
-		sol:          solClient,
-		http:         hc,
-		feedback:     feedback,
-		markets:      cfg.MarketStore,
-		marketsCache: map[bool]cachedMarkets{},
-		pdaCache:     map[string]string{},
+		cfg:             cfg,
+		sol:             solClient,
+		http:            hc,
+		feedback:        feedback,
+		markets:         cfg.MarketStore,
+		marketsCache:    map[bool]cachedMarkets{},
+		resolvedMarkets: map[string]*solana.MarketAccount{},
+		pdaCache:        map[string]string{},
 	}
 }
 
@@ -118,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/markets", s.handleListMarkets)
+	mux.HandleFunc("GET /api/markets/{market}", s.handleGetMarket)
 	mux.HandleFunc("GET /api/markets/{market}/trades", s.handleMarketTrades)
 	mux.HandleFunc("GET /api/markets/{market}/polymarket", s.handleMarketPolymarket)
 	mux.HandleFunc("POST /api/markets/{market}/resolve-polymarket", s.handleResolvePolymarket)
@@ -231,34 +234,51 @@ func (s *Server) fetchEnrichedMarkets(ctx context.Context, includeSettled bool) 
 		}
 	}
 
-	pks := make([]string, 0, len(metas))
+	pksToFetch := make([]string, 0, len(metas))
+	cachedDecoded := make([]*solana.MarketAccount, 0, len(metas))
+	s.cacheMu.RLock()
 	for _, mt := range metas {
 		if !includeSettled && mt.MarketKind == "5min" && mt.ResolveTx != "" {
 			continue
 		}
-		pks = append(pks, mt.MarketPubkey)
+		if rm, ok := s.resolvedMarkets[mt.MarketPubkey]; ok {
+			cachedDecoded = append(cachedDecoded, rm)
+			continue
+		}
+		pksToFetch = append(pksToFetch, mt.MarketPubkey)
 	}
+	s.cacheMu.RUnlock()
 
 	var accs []struct {
 		Pubkey string
 		Data   []byte
 	}
 	var err error
-	if len(pks) > 0 {
-		accs, err = s.sol.GetMultipleAccounts(ctx, pks)
-	} else {
+	if len(pksToFetch) > 0 {
+		accs, err = s.sol.GetMultipleAccounts(ctx, pksToFetch)
+	} else if len(cachedDecoded) == 0 {
 		accs, err = s.sol.GetProgramAccountsByDisc(ctx, s.cfg.ProgramID, "Market")
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	enriched := make([]EnrichedMarket, 0, len(accs))
+	decoded := make([]*solana.MarketAccount, 0, len(cachedDecoded)+len(accs))
+	decoded = append(decoded, cachedDecoded...)
+	newlyResolved := make([]*solana.MarketAccount, 0)
 	for _, a := range accs {
 		m, decErr := solana.DecodeMarketAccount(a.Pubkey, a.Data)
 		if decErr != nil {
 			continue
 		}
+		decoded = append(decoded, m)
+		if m.Status == "resolved" {
+			newlyResolved = append(newlyResolved, m)
+		}
+	}
+
+	enriched := make([]EnrichedMarket, 0, len(decoded))
+	for _, m := range decoded {
 		em := EnrichedMarket{MarketAccount: m}
 		if mt, ok := metaMap[m.Pubkey]; ok {
 			em.Label = mt.Title
@@ -284,6 +304,9 @@ func (s *Server) fetchEnrichedMarkets(ctx context.Context, includeSettled bool) 
 	}
 
 	s.cacheMu.Lock()
+	for _, rm := range newlyResolved {
+		s.resolvedMarkets[rm.Pubkey] = rm
+	}
 	s.marketsCache[includeSettled] = cachedMarkets{
 		data:      enriched,
 		expiresAt: time.Now().Add(30 * time.Second),
@@ -306,6 +329,50 @@ func (s *Server) handleListMarkets(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=5, stale-while-revalidate=15")
 	writeJSON(w, http.StatusOK, map[string]any{"markets": enriched})
+}
+
+func (s *Server) handleGetMarket(w http.ResponseWriter, r *http.Request) {
+	marketPkStr := r.PathValue("market")
+	if marketPkStr == "" {
+		writeError(w, http.StatusBadRequest, "missing market pubkey")
+		return
+	}
+	accs, err := s.sol.GetMultipleAccounts(r.Context(), []string{marketPkStr})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch market: "+err.Error())
+		return
+	}
+	if len(accs) == 0 {
+		writeError(w, http.StatusNotFound, "market not found")
+		return
+	}
+	m, decErr := solana.DecodeMarketAccount(accs[0].Pubkey, accs[0].Data)
+	if decErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to decode market")
+		return
+	}
+	em := EnrichedMarket{MarketAccount: m}
+	if s.markets != nil {
+		if mt, mErr := s.markets.Get(r.Context(), marketPkStr); mErr == nil && mt != nil {
+			em.Label = mt.Title
+			em.Unit = mt.Unit
+			em.MarketKind = mt.MarketKind
+			em.AssetSymbol = mt.AssetSymbol
+			em.LockSeconds = mt.LockSeconds
+			if mt.Category != "" {
+				em.Category = mt.Category
+			}
+			if mt.PolymarketSlug != "" {
+				em.PolymarketSlug = mt.PolymarketSlug
+				em.PolymarketURL = "https://polymarket.com/event/" + mt.PolymarketSlug
+			}
+			em.LadderType = mt.LadderType
+			em.ResolvedValue = mt.ResolvedValue
+			em.ResolveTx = mt.ResolveTx
+		}
+	}
+	w.Header().Set("Cache-Control", "public, max-age=3, stale-while-revalidate=10")
+	writeJSON(w, http.StatusOK, map[string]any{"market": em})
 }
 
 func (s *Server) handleMarketPolymarket(w http.ResponseWriter, r *http.Request) {

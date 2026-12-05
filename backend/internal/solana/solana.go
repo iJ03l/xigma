@@ -820,28 +820,37 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.RPCURL, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
+	for attempt := 0; attempt < 2; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.RPCURL, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.HTTPClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		raw, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			if attempt == 0 {
+				continue
+			}
+			return nil, fmt.Errorf("rpc %s http %d", method, resp.StatusCode)
+		}
+		var out rpcResponse
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, fmt.Errorf("rpc %s http %d: %w", method, resp.StatusCode, err)
+		}
+		if out.Error != nil {
+			return nil, fmt.Errorf("rpc %s error %d: %s", method, out.Error.Code, out.Error.Message)
+		}
+		return out.Result, nil
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	var out rpcResponse
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-	if out.Error != nil {
-		return nil, fmt.Errorf("rpc %s error %d: %s", method, out.Error.Code, out.Error.Message)
-	}
-	return out.Result, nil
+	return nil, fmt.Errorf("rpc %s failed", method)
 }
 
 func (c *Client) GetProgramAccountsByDisc(ctx context.Context, programID, accountName string) ([]struct {
@@ -914,7 +923,7 @@ func (c *Client) GetMultipleAccounts(ctx context.Context, pubkeys []string) ([]s
 	numChunks := (len(pubkeys) + batchSize - 1) / batchSize
 	results := make([]chunkRes, numChunks)
 
-	sem := make(chan struct{}, 4)
+	sem := make(chan struct{}, 2)
 	var wg sync.WaitGroup
 	for ci := 0; ci < numChunks; ci++ {
 		start := ci * batchSize
