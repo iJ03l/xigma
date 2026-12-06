@@ -93,8 +93,8 @@ const SPECS: PolySeedSpec[] = [
     fallbackSigma: 0.18,
   },
   {
-    id: 103n,
-    slug: "solana-above-on-december-2-2026",
+    id: 107n,
+    slug: "what-price-will-solana-hit-before-2027",
     category: "crypto",
     categoryCode: 0,
     scaleMode: "log",
@@ -102,7 +102,7 @@ const SPECS: PolySeedSpec[] = [
     unit: "USD",
     ladderType: "above",
     fallbackMu: Math.log(140),
-    fallbackSigma: 0.08,
+    fallbackSigma: 0.22,
   },
   {
     id: 104n,
@@ -129,15 +129,15 @@ const SPECS: PolySeedSpec[] = [
     fallbackSigma: 0.12,
   },
   {
-    id: 106n,
-    slug: "elon-musk-of-tweets-november-27-december-4-2026",
+    id: 108n,
+    slug: "elon-musk-of-tweets-december-4-december-11-2026",
     category: "other",
     categoryCode: 3,
     scaleMode: "linear",
     scaleCode: 1,
     unit: "tweets",
     ladderType: "bucket",
-    fallbackMu: 240,
+    fallbackMu: 320,
     fallbackSigma: 60,
   },
 ];
@@ -223,7 +223,15 @@ async function main() {
   const kpPath =
     process.env.DEPLOYER_KEYPAIR ?? join(homedir(), ".config/solana/xigma-deployer.json");
   const deployer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(kpPath, "utf8"))));
-  const conn = new Connection(RPC_URL, "confirmed");
+  const conn = new Connection(RPC_URL, {
+    commitment: "confirmed",
+    fetch: (input, init) =>
+      fetch(input, {
+        method: init?.method,
+        headers: init?.headers,
+        body: init?.body,
+      }),
+  });
   const authorityUsdc = deriveAta(deployer.publicKey, MOCK_USDC_MINT);
 
   const sqlLines: string[] = [];
@@ -266,13 +274,13 @@ async function main() {
       writeU64LE(initData, 8, spec.id);
       Buffer.from(ZERO_FEED, "hex").copy(initData, 16);
       writeI64LE(initData, 48, expiry);
-      writeU64LE(initData, 56, 500_000_000n); // $500 backing
+      writeU64LE(initData, 56, 5_000_000_000n); // $5,000 pool backing
       writeI128LE(initData, 64, fp(mu));
       writeI128LE(initData, 80, fp(sigma));
       writeI128LE(initData, 96, fp(0.5));
       writeI128LE(initData, 112, fp(0.002));
       writeU64LE(initData, 128, 500_000_000n);
-      writeU64LE(initData, 136, 10_000_000_000n);
+      writeU64LE(initData, 136, 50_000_000_000n);
       initData[144] = spec.scaleCode;
       initData[145] = spec.categoryCode;
 
@@ -309,7 +317,7 @@ async function main() {
     }
 
     sqlLines.push(
-      `INSERT OR REPLACE INTO polymarket_markets (market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, created_at) VALUES ('${sqlEsc(marketPda.toBase58())}', ${spec.id.toString()}, '${sqlEsc(spec.slug)}', '${sqlEsc(String(ev.id))}', '${sqlEsc(title)}', '${sqlEsc(spec.category)}', '${sqlEsc(spec.scaleMode)}', '${sqlEsc(spec.unit)}', '${sqlEsc(spec.ladderType)}', ${nowSec});`
+      `INSERT INTO polymarket_markets (market_pubkey, market_id, polymarket_slug, polymarket_event_id, title, category, scale_mode, unit, ladder_type, market_kind, expiry_unix, created_at) VALUES ('${sqlEsc(marketPda.toBase58())}', ${spec.id.toString()}, '${sqlEsc(spec.slug)}', '${sqlEsc(String(ev.id))}', '${sqlEsc(title)}', '${sqlEsc(spec.category)}', '${sqlEsc(spec.scaleMode)}', '${sqlEsc(spec.unit)}', '${sqlEsc(spec.ladderType)}', 'polymarket', ${expiry.toString()}, ${nowSec}) ON CONFLICT(market_pubkey) DO UPDATE SET title=excluded.title, expiry_unix=excluded.expiry_unix;`
     );
   }
 

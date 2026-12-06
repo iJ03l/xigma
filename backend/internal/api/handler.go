@@ -236,11 +236,12 @@ func (s *Server) fetchEnrichedMarkets(ctx context.Context, includeSettled bool) 
 		}
 	}
 
+	nowUnix := time.Now().Unix()
 	pksToFetch := make([]string, 0, len(metas))
 	cachedDecoded := make([]*solana.MarketAccount, 0, len(metas))
 	s.cacheMu.RLock()
 	for _, mt := range metas {
-		if !includeSettled && mt.MarketKind == "5min" && mt.ResolveTx != "" {
+		if !includeSettled && (mt.ResolveTx != "" || (mt.ExpiryUnix > 0 && mt.ExpiryUnix <= nowUnix)) {
 			continue
 		}
 		if rm, ok := s.resolvedMarkets[mt.MarketPubkey]; ok {
@@ -301,9 +302,11 @@ func (s *Server) fetchEnrichedMarkets(ctx context.Context, includeSettled bool) 
 			em.LadderType = mt.LadderType
 			em.ResolvedValue = mt.ResolvedValue
 			em.ResolveTx = mt.ResolveTx
-			if !includeSettled && mt.MarketKind == "5min" && (m.Status == "resolved" || mt.ResolveTx != "") {
+			if !includeSettled && (m.Status == "resolved" || mt.ResolveTx != "" || (m.Expiry > 0 && m.Expiry <= nowUnix)) {
 				continue
 			}
+		} else if !includeSettled && (m.Status == "resolved" || (m.Expiry > 0 && m.Expiry <= nowUnix)) {
+			continue
 		}
 		enriched = append(enriched, em)
 	}

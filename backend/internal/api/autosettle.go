@@ -172,6 +172,124 @@ func (s *Server) RunAutoSettleAndRoll(ctx context.Context) (*AutoSettleReport, e
 		rep.Errors = append(rep.Errors, "spot prices: "+spotErr.Error())
 	}
 
+	// 4. Ensure active Polymarket replacement markets (#107 Solana 2026 & #108 Elon Musk Dec 4-11) are live
+	existingIDs := map[uint64]bool{}
+	for _, mt := range metas {
+		existingIDs[mt.MarketID] = true
+	}
+	polySeeds := []struct {
+		id         uint64
+		slug       string
+		category   string
+		catCode    uint8
+		scaleMode  string
+		scaleCode  uint8
+		unit       string
+		ladderType string
+		fallbackMu float64
+		fallbackSg float64
+	}{
+		{
+			id:         107,
+			slug:       "what-price-will-solana-hit-before-2027",
+			category:   "crypto",
+			catCode:    0,
+			scaleMode:  "log",
+			scaleCode:  0,
+			unit:       "USD",
+			ladderType: "above",
+			fallbackMu: math.Log(140),
+			fallbackSg: 0.22,
+		},
+		{
+			id:         108,
+			slug:       "elon-musk-of-tweets-december-4-december-11-2026",
+			category:   "other",
+			catCode:    3,
+			scaleMode:  "linear",
+			scaleCode:  1,
+			unit:       "tweets",
+			ladderType: "bucket",
+			fallbackMu: 320,
+			fallbackSg: 60,
+		},
+	}
+	for _, ps := range polySeeds {
+		if existingIDs[ps.id] {
+			continue
+		}
+		ev, fErr := polymarket.FetchEventBySlug(ctx, s.http, s.cfg.GammaURL, ps.slug)
+		if fErr != nil || ev == nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("fetch poly %d: %v", ps.id, fErr))
+			continue
+		}
+		summary := polymarket.SummarizeEvent(ev, ps.ladderType, ps.scaleMode)
+		mu := summary.ImpliedMu
+		sigma := summary.ImpliedSigma
+		if math.IsNaN(mu) || math.IsInf(mu, 0) || (ps.scaleMode == "log" && mu <= 0) {
+			mu = ps.fallbackMu
+		}
+		if math.IsNaN(sigma) || math.IsInf(sigma, 0) || sigma <= 0 {
+			sigma = ps.fallbackSg
+		}
+		if ps.scaleMode == "log" && sigma < 0.05 {
+			sigma = ps.fallbackSg
+		}
+		expiry := now + 86400*7
+		if tEnd, pErr := time.Parse(time.RFC3339, ev.EndDate); pErr == nil && tEnd.Unix() > now+600 {
+			expiry = tEnd.Unix()
+		}
+		bh, bhErr := s.sol.GetLatestBlockhash(ctx)
+		if bhErr != nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("blockhash poly %d: %v", ps.id, bhErr))
+			continue
+		}
+		txB64, marketPda, bErr := solana.BuildSignedInitMarketTx(priv, progID, mintPk, solana.InitMarketTxParams{
+			MarketID:              ps.id,
+			ExpiryUnix:            expiry,
+			B0Micro:               5_000_000_000,  // $5,000 pool backing
+			Mu0:                   mu,
+			Sigma0:                sigma,
+			Gamma:                 0.5,
+			FeeRate:               0.002,
+			MaxPositionCollateral: 500_000_000,
+			MaxMarketVault:        50_000_000_000,
+			ScaleMode:             ps.scaleCode,
+			Category:              ps.catCode,
+		}, bh)
+		if bErr != nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("build poly %d: %v", ps.id, bErr))
+			continue
+		}
+		sig, sErr := s.sol.SendTransaction(ctx, txB64)
+		if sErr != nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("send poly %d: %v", ps.id, sErr))
+			continue
+		}
+		pdaStr := solana.Base58Encode(marketPda[:])
+		_ = s.markets.Upsert(ctx, MarketMeta{
+			MarketPubkey:      pdaStr,
+			MarketID:          ps.id,
+			PolymarketSlug:    ps.slug,
+			PolymarketEventID: ev.ID,
+			Title:             ev.Title,
+			Category:          ps.category,
+			ScaleMode:         ps.scaleMode,
+			Unit:              ps.unit,
+			LadderType:        ps.ladderType,
+			MarketKind:        "polymarket",
+			ExpiryUnix:        expiry,
+		})
+		rep.Launched = append(rep.Launched, fmt.Sprintf("#%d %s -> %s", ps.id, ev.Title, sig))
+	}
+
+	// Clear markets cache if anything settled or launched
+	if len(rep.Settled) > 0 || len(rep.Launched) > 0 {
+		s.cacheMu.Lock()
+		s.marketsCache = map[bool]cachedMarkets{}
+		s.cacheMu.Unlock()
+	}
+
 	logJSON("info", "cron auto-settle & 5m roll", map[string]any{
 		"settled":  len(rep.Settled),
 		"launched": len(rep.Launched),
