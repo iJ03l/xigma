@@ -8,6 +8,7 @@ Xigma is a continuous Gaussian distribution prediction market AMM on **Solana de
 [![Demo Video](https://img.shields.io/badge/Demo_Video-YouTube-FF0000?style=flat-square)](https://youtu.be/P-tDZkYLE4A)
 [![Solana Devnet](https://img.shields.io/badge/Solana-Devnet-9945FF?style=flat-square)](https://explorer.solana.com/address/EYWYpUTzbyA8Ecf1i2LBnpLina8f21Vbfm1bGRSiX62H?cluster=devnet)
 [![Anchor](https://img.shields.io/badge/Anchor-0.31.1-blue?style=flat-square)](programs/xigma/src/lib.rs)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 > **Demo Video:** [Watch the walkthrough on YouTube](https://youtu.be/P-tDZkYLE4A)  
 > **Built during the hackathon:** Built from scratch for the Solana Foundation *Perps & Prediction Markets* hackathon (first commit **Dec 1, 2026**).
@@ -161,3 +162,7 @@ cd frontend && npm install && npm run dev
 - **Solana Devnet / Mock USDC only** — no mainnet deploy, no real funds, **unaudited**.
 - Gaussian-only belief family (symmetric spread around $\mu$, no skew).
 - Single pair of curves per trade; no automated cross-venue hedging.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
