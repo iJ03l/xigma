@@ -88,7 +88,24 @@ func (s *Server) RunAutoSettleAndRoll(ctx context.Context) (*AutoSettleReport, e
 					price = spotPrices[mt.AssetSymbol]
 				}
 				if price > 0 {
-					if sig, rErr := s.settleOnChain(ctx, priv, progID, mt.MarketPubkey, price); rErr == nil {
+					isEmpty := false
+					if accs, gErr := s.sol.GetMultipleAccounts(ctx, []string{mt.MarketPubkey}); gErr == nil && len(accs) > 0 {
+						if dec, dErr := solana.DecodeMarketAccount(accs[0].Pubkey, accs[0].Data); dErr == nil {
+							if dec.TradeCount == 0 && dec.Status == "active" {
+								isEmpty = true
+							} else if dec.TradeCount > 0 {
+								_ = s.markets.UpdateTradeCount(ctx, mt.MarketPubkey, dec.TradeCount)
+							}
+						}
+					}
+					var sig string
+					var rErr error
+					if isEmpty {
+						sig, rErr = s.settleAndCloseEmptyOnChain(ctx, priv, progID, mintPk, mt.MarketPubkey, price)
+					} else {
+						sig, rErr = s.settleOnChain(ctx, priv, progID, mt.MarketPubkey, price)
+					}
+					if rErr == nil {
 						_ = s.markets.MarkResolved(ctx, mt.MarketPubkey, price, sig)
 						rep.Settled = append(rep.Settled, fmt.Sprintf("%s @ $%.2f -> %s", mt.Title, price, sig))
 					} else {
@@ -315,6 +332,30 @@ func (s *Server) settleOnChain(
 	}
 	finalValE6 := int64(math.Round(finalVal * 1_000_000))
 	txB64, err := solana.BuildSignedAdminResolveTx(priv, progID, mPk, finalValE6, bh)
+	if err != nil {
+		return "", err
+	}
+	return s.sol.SendTransaction(ctx, txB64)
+}
+
+func (s *Server) settleAndCloseEmptyOnChain(
+	ctx context.Context,
+	priv []byte,
+	progID [32]byte,
+	mintPk [32]byte,
+	marketPubkeyStr string,
+	finalVal float64,
+) (string, error) {
+	mPk, err := solana.DecodePubkey(marketPubkeyStr)
+	if err != nil {
+		return "", err
+	}
+	bh, err := s.sol.GetLatestBlockhash(ctx)
+	if err != nil {
+		return "", err
+	}
+	finalValE6 := int64(math.Round(finalVal * 1_000_000))
+	txB64, err := solana.BuildSignedSettleAndCloseEmptyMarketTx(priv, progID, mintPk, mPk, finalValE6, bh)
 	if err != nil {
 		return "", err
 	}

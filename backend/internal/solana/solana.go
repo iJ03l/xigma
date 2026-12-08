@@ -567,6 +567,99 @@ func BuildSignedAdminResolveTx(
 	return base64.StdEncoding.EncodeToString(tx.Bytes()), nil
 }
 
+// BuildSignedSettleAndCloseEmptyMarketTx atomically runs `admin_resolve` + `close_settled_market`
+// for 0-trade 5-minute rounds so the ~0.0075 SOL rent is recycled automatically.
+func BuildSignedSettleAndCloseEmptyMarketTx(
+	authorityKey ed25519.PrivateKey,
+	programID [32]byte,
+	usdcMint [32]byte,
+	marketPubkey [32]byte,
+	finalValueE6 int64,
+	recentBlockhash [32]byte,
+) (string, error) {
+	if len(authorityKey) != ed25519.PrivateKeySize {
+		return "", errors.New("invalid ed25519 private key length")
+	}
+	var authority [32]byte
+	copy(authority[:], authorityKey.Public().(ed25519.PublicKey))
+
+	vaultPda, _, err := FindProgramAddress([][]byte{[]byte("vault"), marketPubkey[:]}, programID)
+	if err != nil {
+		return "", err
+	}
+	lpPosPda, err := DerivePositionPDA(programID, marketPubkey, 0)
+	if err != nil {
+		return "", err
+	}
+	authUsdc, err := DeriveAssociatedTokenAddress(authority, usdcMint)
+	if err != nil {
+		return "", err
+	}
+	tokProg, _ := DecodePubkey(TokenProgramID)
+
+	resDisc := sha256.Sum256([]byte("global:admin_resolve"))
+	resData := make([]byte, 16)
+	copy(resData[0:8], resDisc[:8])
+	binary.LittleEndian.PutUint64(resData[8:16], uint64(finalValueE6))
+
+	closeDisc := sha256.Sum256([]byte("global:close_settled_market"))
+	closeData := make([]byte, 8)
+	copy(closeData[0:8], closeDisc[:8])
+
+	// Accounts ordered canonically:
+	// [0] authority (signer, w)
+	// [1] market (ns, w)
+	// [2] vault (ns, w)
+	// [3] lp_position (ns, w)
+	// [4] authority_usdc (ns, w)
+	// [5] token_program (ns, ro)
+	// [6] programID (ns, ro)
+	accounts := [][32]byte{authority, marketPubkey, vaultPda, lpPosPda, authUsdc, tokProg, programID}
+
+	var msg bytes.Buffer
+	msg.WriteByte(1) // numRequiredSignatures
+	msg.WriteByte(0) // numReadonlySignedAccounts
+	msg.WriteByte(2) // numReadonlyUnsignedAccounts (token_program, programID)
+
+	appendCompactU16(&msg, len(accounts))
+	for _, pk := range accounts {
+		msg.Write(pk[:])
+	}
+	msg.Write(recentBlockhash[:])
+
+	appendCompactU16(&msg, 2) // 2 instructions
+
+	// Ix 1: admin_resolve(authority, market)
+	msg.WriteByte(6)          // programID
+	appendCompactU16(&msg, 2) // 2 accounts
+	msg.WriteByte(0)          // authority
+	msg.WriteByte(1)          // market
+	appendCompactU16(&msg, len(resData))
+	msg.Write(resData)
+
+	// Ix 2: close_settled_market(authority, market, vault, lp_position, authority_usdc, token_program)
+	msg.WriteByte(6)          // programID
+	appendCompactU16(&msg, 6) // 6 accounts
+	msg.WriteByte(0)          // authority
+	msg.WriteByte(1)          // market
+	msg.WriteByte(2)          // vault
+	msg.WriteByte(3)          // lp_position
+	msg.WriteByte(4)          // authority_usdc
+	msg.WriteByte(5)          // token_program
+	appendCompactU16(&msg, len(closeData))
+	msg.Write(closeData)
+
+	msgBytes := msg.Bytes()
+	sig := ed25519.Sign(authorityKey, msgBytes)
+
+	var tx bytes.Buffer
+	appendCompactU16(&tx, 1)
+	tx.Write(sig)
+	tx.Write(msgBytes)
+
+	return base64.StdEncoding.EncodeToString(tx.Bytes()), nil
+}
+
 const (
 	RentSysvarID    = "SysvarRent111111111111111111111111111111111"
 	ComputeBudgetID = "ComputeBudget111111111111111111111111111111"

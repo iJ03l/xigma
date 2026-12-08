@@ -1,5 +1,5 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
+use anchor_spl::token::{self, CloseAccount, Mint, Token, TokenAccount, Transfer};
 
 pub mod errors;
 pub mod math;
@@ -606,6 +606,46 @@ pub mod xigma {
         ctx.accounts.market.paused = paused;
         Ok(())
     }
+
+    /// Reclaims vault, LP position, and market rent (~0.0075 SOL) for resolved markets with zero trader positions.
+    pub fn close_settled_market(ctx: Context<CloseSettledMarket>) -> Result<()> {
+        let market = &ctx.accounts.market;
+        require!(market.status == MarketStatus::Resolved, XigmaError::MarketNotResolved);
+        require!(market.trade_count == 0, XigmaError::LpResidualTooEarly);
+
+        let bump = market.bump;
+        let authority_key = market.authority;
+        let seeds: &[&[u8]] = &[b"market", authority_key.as_ref(), &market.market_id.to_le_bytes(), &[bump]];
+        let signer_seeds = &[seeds];
+
+        let residual = ctx.accounts.vault.amount;
+        if residual > 0 {
+            let cpi_accounts = Transfer {
+                from: ctx.accounts.vault.to_account_info(),
+                to: ctx.accounts.authority_usdc.to_account_info(),
+                authority: market.to_account_info(),
+            };
+            let cpi_ctx = CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                cpi_accounts,
+                signer_seeds,
+            );
+            token::transfer(cpi_ctx, residual)?;
+        }
+
+        let close_vault_ctx = CpiContext::new_with_signer(
+            ctx.accounts.token_program.to_account_info(),
+            CloseAccount {
+                account: ctx.accounts.vault.to_account_info(),
+                destination: ctx.accounts.authority.to_account_info(),
+                authority: market.to_account_info(),
+            },
+            signer_seeds,
+        );
+        token::close_account(close_vault_ctx)?;
+
+        Ok(())
+    }
 }
 
 // ============================================================================
@@ -842,4 +882,32 @@ pub struct SetPaused<'info> {
     pub authority: Signer<'info>,
     #[account(mut, has_one = authority)]
     pub market: Account<'info, Market>,
+}
+
+#[derive(Accounts)]
+pub struct CloseSettledMarket<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(mut, has_one = authority, close = authority)]
+    pub market: Account<'info, Market>,
+    #[account(
+        mut,
+        seeds = [b"vault", market.key().as_ref()],
+        bump = market.vault_bump,
+    )]
+    pub vault: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        seeds = [b"position", market.key().as_ref(), &0u64.to_le_bytes()],
+        bump = lp_position.bump,
+        close = authority,
+    )]
+    pub lp_position: Account<'info, Position>,
+    #[account(
+        mut,
+        token::mint = market.usdc_mint,
+        token::authority = authority,
+    )]
+    pub authority_usdc: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
 }
